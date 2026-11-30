@@ -119,8 +119,20 @@ internal static partial class Program
         await new KernelLogic(store,llm,plugins).ProcessPluginEventAsync(root,new PluginEventData{PluginId="builtin.dialogue",Role="小雨",
             Type=MomentTypes.Message,Content="昨天我洗头了吗",OccurredUnixMs=reference.ToUnixTimeMilliseconds()},0);
         Require(probe.Calls.Count==1 && probe.Calls[0].Ids.ToHashSet().SetEquals(new[]{"entry-start","entry-late"}) &&
-            llm.Requests[0].Contains("记忆读取范围") && llm.Requests[1].Contains("2026-11-02 00:00 +08:00"),
-            "实际Kernel没有先全库语义检索，Agent收到范围说明并取得限定结果");
+            llm.Requests[0].Contains("记忆读取范围") && llm.Requests[1].Contains("2026-11-02 00:00 +08:00") &&
+            llm.Requests[1].Contains("【我想起】\\n") && llm.Requests[1].Contains("洗头零点标记") &&
+            !llm.Requests[0].Contains("【我想起】\\n"),
+            "实际Kernel没有先全库语义检索；只有明确查到的回忆才像看见画面一样以【我想起】注入");
+        var recalled = AgentPromptContextLogic.ForPrompt(
+            ScopeCall(("query","洗头")), new TraceCapabilityResultData { Status = "success", Payload = "洗头零点标记" });
+        var missed = AgentPromptContextLogic.ForPrompt(
+            ScopeCall(("query","洗头")), new TraceCapabilityResultData { Status = "empty", Payload = "没有返回范围外材料" });
+        var other = AgentPromptContextLogic.ForPrompt(
+            new BrainCapabilityCallData { capability_id = "web.search" },
+            new TraceCapabilityResultData { Status = "success", Payload = "洗头零点标记" });
+        Require(recalled.StartsWith("【我想起】\n洗头零点标记", StringComparison.Ordinal) &&
+            missed == "没有返回范围外材料" && other == "洗头零点标记",
+            "我想起只包住这次成功读回的材料，空结果和其他能力保持原样");
 
         // 候选窗口不能挤掉较早日期；超过上限时不能宣称已查尽。
         for(var i=0;i<2001;i++) Seed("bulk-"+i,"2026-11-03T12:00:00+08:00","今日无关条目"+i,conversation:"scope-large");

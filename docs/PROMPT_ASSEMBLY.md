@@ -129,7 +129,7 @@ Kimi 官网的心智、开口、复盘与同模型的插件调用共用 `prompt_
 - 不向模型展示 `callable_nerve`、`mounted_facet`、`unclassified`、`explicit_dialogue` 等实现枚举。
 - `senses.catalog`、`qq.reply.channel` 与 `*.usage` 不拼进 Prompt；表达通道由代码映射。
 - 第一段必须直接以第一人称身份开头，紧接人格卡；不得用“你是一个 Brain”之类框架角色抢占身份注意力。
-- 记忆先由代码预激活，Agent 可按缺口调用 memory.recall；不要为「总结给外显看」另开一轮 LLM。
+- 记忆先由代码预激活，Agent 可按缺口调用 memory.recall；不要为「总结给外显看」另开一轮 LLM。只有这次明确查到材料时，下一轮才以 `【我想起】` 注入，写法同 `【我看见】`；自动背景和空结果不使用这个前缀。
 
 ## 尚未决定的历史策略
 
