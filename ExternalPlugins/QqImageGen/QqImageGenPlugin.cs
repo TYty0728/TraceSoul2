@@ -352,7 +352,7 @@ namespace TraceSoul2.ExternalPlugins
                             "｜mime=" + (image.MimeType ?? string.Empty) + "｜file=" + path);
                     }
                     if (!send) return PreparedFilesResult(paths, mode, generated.Protocol);
-                    return await SendFileListAsync(paths, mode, context, cancellationToken, timer);
+                    return await SendFileListAsync(paths, mode, prompt, context, cancellationToken, timer);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -401,24 +401,27 @@ namespace TraceSoul2.ExternalPlugins
             if (files.Count == 0)
                 throw new InvalidOperationException("发图需要 files。");
             var mode = NormalizeMode(call.GetArgument("mode"), call.GetArgument("prompt"), context);
-            return await SendFileListAsync(files, mode, context, cancellationToken, Stopwatch.StartNew());
+            return await SendFileListAsync(files, mode, call.GetArgument("prompt"), context, cancellationToken, Stopwatch.StartNew());
         }
 
         private async Task<TraceCapabilityResultData> SendFileListAsync(
             IReadOnlyList<string> paths,
             string mode,
+            string caption,
             TraceTurnContext context,
             CancellationToken cancellationToken,
             Stopwatch timer)
         {
             var adapter = FindAdapter(context);
+            var picture = ImageCaption(caption);
             TraceCapabilityResultData last = null;
             foreach (var path in paths)
             {
                 last = await adapter.SendAsync(new TraceOutboundMessageData
                 {
                     Kind = TraceOutboundKinds.Image,
-                    File = path
+                    File = path,
+                    Text = picture
                 }, context, cancellationToken);
                 context.Services.LogTiming(context.TraceId, "TA的相机 平台图片发送完成", detail:
                     "status=" + (last?.Status ?? "null") + "｜summary=" +
@@ -434,6 +437,16 @@ namespace TraceSoul2.ExternalPlugins
             context.Services.LogTiming(context.TraceId, "相机发送完成", timer.ElapsedMilliseconds,
                 "mode=" + mode + "｜images=" + paths.Count);
             return last;
+        }
+
+        private static string ImageCaption(string value)
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (text.Length == 0 || text.Contains("://", StringComparison.Ordinal) || text.IndexOf('\\') >= 0 ||
+                text.StartsWith("/", StringComparison.Ordinal)) return string.Empty;
+            var extension = Path.GetExtension(text);
+            if (extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif") return string.Empty;
+            return text;
         }
 
         private static bool LooksLikeLocalFile(string path)

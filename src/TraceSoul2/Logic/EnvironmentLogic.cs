@@ -146,15 +146,20 @@ namespace TraceSoul2.Logic
             if (moment.Role == MomentTypes.PerceptionRole || MomentTypes.IsObservation(moment.Type))
                 return "[感知 · " + MomentTypes.PlatformLabel(moment.SourcePlatform) + "] " + MomentTypes.ForPrompt(moment);
             var environment = FromMoment(moment);
-            var speaker = moment.Role == "assistant" ? "我" :
+            var self = moment.Role == "assistant" || CommonContextPackLogic.IsCompanionActionMoment(moment);
+            var speaker = self ? "我" :
                 string.IsNullOrWhiteSpace(environment?.SpeakerName) ? "参与者" : environment.SpeakerName;
-            var id = moment.Role == "assistant" ? "" : environment?.SpeakerId;
+            var id = self ? "" : environment?.SpeakerId;
             return "[" + speaker + (string.IsNullOrWhiteSpace(id) ? "" : " · " + id) + "] " + (moment.Content ?? "").Trim();
         }
 
         public static string MomentSpeaker(MomentRecord moment, PairIdentity pair)
         {
             if (moment.Role == MomentTypes.PerceptionRole || MomentTypes.IsObservation(moment.Type)) return "感知";
+            if (CommonContextPackLogic.IsCompanionActionMoment(moment) ||
+                (string.Equals(moment.Role, "system_event", StringComparison.OrdinalIgnoreCase) &&
+                 moment.Type == MomentTypes.Expression))
+                return pair != null && pair.IsComplete ? pair.Assname : "我";
             if (moment.MemoryVisibility == "public" && pair.IsHumanMoment(moment.Role))
             {
                 var name = FromMoment(moment)?.SpeakerName;

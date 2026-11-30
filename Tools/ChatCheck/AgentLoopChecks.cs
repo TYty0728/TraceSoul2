@@ -163,6 +163,21 @@ internal static partial class Program
         var autoMapped = ExpressorLogic.PrepareDirectReply(oldImageFlag.reply, choicesTurn, choices, oldImageFlag);
         Require(autoMapped.expressions.Count == 1 && autoMapped.expressions[0].capability_id == "check.agent.sticker",
             "正文只自动匹配表情，不能因索图关键词或旧 image 字段擅自补图");
+        var voiceCatalog = choices.Append(BodyEffector("qq.voice.send", "qq.tts",
+            BodyIds.Qq, BodyTierValues.Chat, BodyOrganValues.Voice)).ToList();
+        var spoken = ExpressorLogic.PrepareDirectReply("早点休息", choicesTurn, voiceCatalog, Finish("早点休息"));
+        var spokenVoice = spoken.expressions.SingleOrDefault(x => x.capability_id == "qq.voice.send");
+        Require(spokenVoice != null && spokenVoice.GetArgument("text") == "早点休息" &&
+            spoken.expressions.Any(x => x.capability_id == "check.agent.sticker"),
+            "QQ 语音可用时正文直接念出，同时仍自动匹配表情");
+        choicesTurn.Workspace.Results.Add(new TraceCapabilityResultData
+        {
+            CapabilityId = "qq.voice.send", Status = "success", Summary = "已经念过"
+        });
+        var once = ExpressorLogic.PrepareDirectReply("早点休息", choicesTurn, voiceCatalog, Finish("早点休息"));
+        Require(!once.expressions.Any(x => x.capability_id == "qq.voice.send"),
+            "这一轮已经发出语音时，不再把正文念第二遍");
+        choicesTurn.Workspace.Results.Clear();
         Require(ExpressorLogic.PrepareDirectReply("", choicesTurn, choices, Finish("")).expressions.Count == 0 &&
             ExpressorLogic.PrepareDirectReply("嗯。", choicesTurn,
                 choices.Where(x => MouthLogic.OrganOf(x) != BodyOrganValues.Sticker), Finish()).expressions.Count == 0,

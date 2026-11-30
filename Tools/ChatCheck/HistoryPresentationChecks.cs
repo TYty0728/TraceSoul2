@@ -69,6 +69,17 @@ internal static partial class Program
             Require(group.Count == 3 && group[0].content.StartsWith("【甲 · a · ", StringComparison.Ordinal) &&
                 group[1].content.StartsWith("【乙 · b · ", StringComparison.Ordinal) && group[2].content.StartsWith("【我 · ", StringComparison.Ordinal),
                 "群聊不同发言者保留归属，具名同伴显示为我，私人会话仍被过滤");
+            var actions = new List<MomentRecord>
+            {
+                new() { Role = "system_event", Type = MomentTypes.Expression, Content = "[QQ 发送语音]", CreatedUnixMs = night.ToUnixTimeMilliseconds() },
+                new() { Role = "system_event", Type = MomentTypes.Expression, Content = "我说话 早点休息", CreatedUnixMs = morning.ToUnixTimeMilliseconds() },
+                new() { Role = "system_event", Type = MomentTypes.Expression, Content = "我发表情 困的表情", CreatedUnixMs = morning.AddMinutes(1).ToUnixTimeMilliseconds() }
+            };
+            var actionHistory = CommonContextPackLogic.BuildRecentChatHistory(Turn(actions));
+            Require(actionHistory.Count == 2 && actionHistory[0].content.Contains("【我 · ") &&
+                actionHistory[0].content.Contains("我说话 早点休息") && actionHistory[1].content.Contains("我发表情 困的表情") &&
+                actionHistory.All(x => x.role == "assistant"),
+                "已发出的语音和表情进入历史并记成我，协议占位仍排除");
             var assembled = CommonContextPackLogic.Assemble("身份", turn, "", "当前原话", "规则", "稳定规则", "动态状态");
             Require(assembled[^1].content == "当前原话" && assembled.Count(x => x.content == "当前原话") == 1 &&
                 assembled[0].content == "身份", "历史格式不会重复当前原话或改变身份段");

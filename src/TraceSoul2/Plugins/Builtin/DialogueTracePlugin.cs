@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using TraceSoul2.Data;
+using TraceSoul2.Logic;
 
 namespace TraceSoul2.Plugins.Builtin
 {
@@ -113,7 +114,7 @@ namespace TraceSoul2.Plugins.Builtin
                 var pair = context.Services.Storage.LoadPairIdentity();
                 var builder = new StringBuilder();
                 foreach (var item in values)
-                    builder.AppendLine(pair.LabelForRole(item.Role) + "：" + item.Content);
+                    builder.AppendLine(EnvironmentLogic.MomentSpeaker(item, pair) + "：" + item.Content);
                 return Task.FromResult(new TraceCapabilityResultData
                 {
                     Status = "success",

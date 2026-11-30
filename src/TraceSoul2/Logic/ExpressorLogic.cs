@@ -37,12 +37,14 @@ namespace TraceSoul2.Logic
                             .Where(x => x != null && x.Kind == TraceContributionKindValues.Effector &&
                                 MouthLogic.OrganOf(x) == BodyOrganValues.Sticker).ToList(),
                         BodyOrganValues.Sticker, "emotion", AutoStickerContext(decision));
+                EnsureSpokenReply(textOnly, catalog, turn);
                 return textOnly;
             }
             ApplyMindAtmosphere(expressed, decision, turn, false, catalog);
             EnsureExplicitImageRequest(expressed, turn, catalog);
             var output = MapExpressor(expressed, catalog, true, decision);
             EnsureMindImageExpression(output, decision, catalog);
+            EnsureSpokenReply(output, catalog, turn);
             return output;
         }
 
@@ -92,6 +94,7 @@ namespace TraceSoul2.Logic
             if (EnsureMindImageExpression(mapped, waitOnly ? null : mind, catalog))
                 turn.Services?.LogTiming(turn.TraceId, "TA的相机 心智出图硬兜底", detail:
                     "capability=" + mapped.expressions.First(x => IsImageExpression(x)).capability_id);
+            if (!waitOnly && mind is not AgentStepData) EnsureSpokenReply(mapped, catalog, turn);
             var stickerCalls = (mapped.expressions ?? new List<BrainCapabilityCallData>())
                 .Where(x => x != null && string.Equals(x.purpose, BodyOrganValues.Sticker, StringComparison.Ordinal))
                 .ToList();
@@ -579,6 +582,33 @@ namespace TraceSoul2.Logic
                 }, RegexOptions.IgnoreCase);
             text = Regex.Replace(text, @"\n{3,}", "\n\n");
             return text.Trim();
+        }
+
+        private const string QqVoiceCapabilityId = "qq.voice.send";
+
+        /// <summary>语音插件开着时，正文直接念出。模型没另写一段，也不必等对方点名。</summary>
+        private static void EnsureSpokenReply(
+            BrainStructuredOutputData output,
+            IEnumerable<TraceContributionDescriptorData> catalog,
+            TraceTurnContext turn)
+        {
+            if (output == null) return;
+            var reply = (output.reply ?? string.Empty).Trim();
+            if (reply.Length == 0 || !output.should_express) return;
+            output.expressions ??= new List<BrainCapabilityCallData>();
+            if (output.expressions.Any(x => x != null &&
+                    string.Equals(x.capability_id, QqVoiceCapabilityId, StringComparison.Ordinal)))
+                return;
+            var voice = (catalog ?? Enumerable.Empty<TraceContributionDescriptorData>()).FirstOrDefault(x =>
+                x != null && string.Equals(x.Id, QqVoiceCapabilityId, StringComparison.Ordinal) &&
+                x.Kind == TraceContributionKindValues.Effector);
+            if (voice == null) return;
+            var already = turn?.Workspace?.Results;
+            if (already != null && already.Any(x => x != null &&
+                    string.Equals(x.CapabilityId, QqVoiceCapabilityId, StringComparison.Ordinal) &&
+                    x.Status is "success" or "running" or "accepted"))
+                return;
+            AddVoice(output.expressions, new List<TraceContributionDescriptorData> { voice }, reply, string.Empty);
         }
 
         private static void AddVoice(

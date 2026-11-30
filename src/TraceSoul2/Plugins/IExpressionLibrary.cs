@@ -22,6 +22,7 @@ namespace TraceSoul2.Plugins
     {
         public string id { get; set; }
         public string name { get; set; }
+        public string description { get; set; }
         public string[] legacyTags { get; set; }
         public List<EmotionTagScore> tags { get; set; } = new();
         public string[] semanticTags { get; set; } = System.Array.Empty<string>();

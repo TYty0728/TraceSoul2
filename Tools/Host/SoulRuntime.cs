@@ -542,7 +542,7 @@ namespace TraceSoul2.Host
                 .Select(x => new
                 {
                     x.Id,
-                    role = pair.LabelForRole(x.Role),
+                    role = EnvironmentLogic.MomentSpeaker(x, pair),
                     x.Content,
                     x.SourcePluginId,
                     x.MemoryStatus,

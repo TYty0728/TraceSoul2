@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,8 +38,22 @@ public sealed class QqStickerPlugin : ITracePlugin
             // Resolve unreadable assets before sending. Never retry a send whose
             // external outcome may already have happened.
             return await adapter.SendAsync(new TraceOutboundMessageData{
-                Kind=TraceOutboundKinds.Image,File=selected.Value.image.path,
+                Kind=TraceOutboundKinds.Image,File=selected.Value.image.path,Text=ExpressionCue(library,selected.Value.id),
                 SessionId=turn.Environment.SessionId,SessionType=turn.Environment.SessionType},turn,token);
+        }
+
+        private static string ExpressionCue(IExpressionLibrary library,string id)
+        {
+            var asset=library?.Catalog()?.assets?.FirstOrDefault(a=>a!=null&&a.id==id);
+            if(asset==null)return "";
+            var description=(asset.description??"").Trim();
+            if(description.Length>0&&description[0]!='[')return description;
+            var tags=asset.semanticTags??Array.Empty<string>();
+            var tagText=string.Join("、",tags.Where(x=>!string.IsNullOrWhiteSpace(x)).Take(3));
+            if(tagText.Length>0)return tagText;
+            var legacy=asset.legacyTags?.FirstOrDefault(x=>!string.IsNullOrWhiteSpace(x)&&x.Trim()[0]!='[');
+            if(!string.IsNullOrWhiteSpace(legacy))return legacy.Trim();
+            return Path.GetFileNameWithoutExtension(asset.name??"");
         }
     }
 }

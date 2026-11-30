@@ -182,7 +182,8 @@ namespace TraceSoul2.ExternalPlugins
                 var result = await adapter.SendAsync(new TraceOutboundMessageData
                 {
                     Kind = TraceOutboundKinds.Voice,
-                    File = path
+                    File = path,
+                    Text = text
                 }, context, cancellationToken);
                 result.Summary = "QQ 语音：" + (string.IsNullOrWhiteSpace(emotion) ? "默认情绪" : emotion) +
                                  "（" + voice + " / " + model + " / " + promptMode + "）";

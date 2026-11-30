@@ -105,6 +105,29 @@ internal static partial class Program
             var turn = new TraceTurnContext(message.ConversationId, message, new List<MomentRecord> { sight }, 12, true, services);
             var history = CommonContextPackLogic.BuildRecentChatHistory(turn);
             Require(history.Single().content.Contains("【感知 · 控制台") && history.Single().content.Contains("【我看见】"), "视觉进入后续历史时保持观察归属");
+            Require(OneBotPlatformPrompts.Spoken("想你了") == "我说话 想你了" &&
+                OneBotPlatformPrompts.Expression("开心") == "我发表情 开心的表情" &&
+                OneBotPlatformPrompts.Expression("流汗的表情") == "我发表情 流汗的表情" &&
+                OneBotPlatformPrompts.Picture("窗边") == "我发了一张图片：窗边" &&
+                OneBotPlatformPrompts.Picture("  ") == "我发了一张图片",
+                "语音、表情和图片按实际内容写成第一人称");
+            var spoken = new MomentRecord { Role = "system_event", Type = MomentTypes.Expression,
+                Content = OneBotPlatformPrompts.Spoken("晚安"), CreatedUnixMs = 2000,
+                EvidenceType = EvidenceTypeValues.AssPerformed };
+            var stickerMoment = new MomentRecord { Role = "system_event", Type = MomentTypes.Expression,
+                Content = OneBotPlatformPrompts.Expression("害羞"), CreatedUnixMs = 2001 };
+            var oldVoice = new MomentRecord { Role = "system_event", Type = MomentTypes.Expression,
+                Content = OneBotPlatformPrompts.SendVoiceMoment, CreatedUnixMs = 1999 };
+            var actionHistory = CommonContextPackLogic.BuildRecentChatHistory(
+                new TraceTurnContext("actions", spoken, new List<MomentRecord> { oldVoice, spoken, stickerMoment }, 12, true, services));
+            Require(actionHistory.Count == 2 && actionHistory.All(x => x.role == "assistant" && x.content.Contains("【我 · ")) &&
+                actionHistory[0].content.Contains("我说话 晚安") && actionHistory[1].content.Contains("我发表情 害羞的表情") &&
+                actionHistory.All(x => !x.content.Contains(OneBotPlatformPrompts.SendVoiceMoment)),
+                "发出的语音和表情进入后续历史，旧协议占位不进入");
+            var pair = memory.LoadPairIdentity();
+            Require(EnvironmentLogic.MomentSpeaker(spoken, pair) == "测试同伴" &&
+                EnvironmentLogic.MomentSpeaker(oldVoice, pair) == "测试同伴",
+                "经历列表把这类发出记录显示为同伴，而不是 system_event");
             Console.WriteLine("Moment semantics checks passed: legacy schema migration, type/platform filters, truthful transcripts, linked vision and prompt attribution.");
         }
         finally { Directory.Delete(folder, true); }

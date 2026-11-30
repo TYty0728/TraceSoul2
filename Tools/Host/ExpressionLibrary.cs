@@ -147,7 +147,7 @@ public sealed class ExpressionLibrary : IExpressionLibrary
     {
         lock(sync)return new(){revision=revision,model=profileModel??embedding()?.ModelId,threshold=threshold,topTags=topTags,profilesReady=profiles!=null,
             tags=tags.Select(t=>new EmotionTagScore{tag=t.Name,category=t.Category}).ToList(),
-            assets=assets.Select((a,i)=>new ExpressionAsset{id=a.Id,name=a.Name,enabled=a.Enabled,legacyTags=(string[])a.Legacy.Clone(),
+            assets=assets.Select((a,i)=>new ExpressionAsset{id=a.Id,name=a.Name,description=a.Description,enabled=a.Enabled,legacyTags=(string[])a.Legacy.Clone(),
                 tags=profiles==null?new():Clone(profiles[i]),semanticTags=(string[])a.Semantics.Clone(),requiresSemanticMatch=RequiresSemantic(a)}).ToList(),
             semanticTags=semantics.Select(s=>s.Name).ToArray(),semanticThreshold=semanticThreshold};
     }

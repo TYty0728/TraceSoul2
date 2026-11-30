@@ -229,7 +229,8 @@ namespace TraceSoul2.Logic
             var pair = turn.Services.Storage.LoadPairIdentity();
             var filtered = turn.RecentMoments
                 .Where(x => x != null &&
-                            (pair.IsHumanMoment(x.Role) || pair.IsCompanionMoment(x.Role) || MomentTypes.IsPerception(x.Type)) &&
+                            (pair.IsHumanMoment(x.Role) || pair.IsCompanionMoment(x.Role) || MomentTypes.IsPerception(x.Type) ||
+                             IsCompanionActionMoment(x)) &&
                             !string.IsNullOrWhiteSpace(x.Content) &&
                             !MindLogic.IsOutboundProtocolMoment(x.Content) &&
                             (!EnvironmentLogic.IsPublic(turn) || x.ConversationId == turn.ConversationId))
@@ -246,12 +247,24 @@ namespace TraceSoul2.Logic
             return result;
         }
 
+        /// <summary>已经发出的语音、表情或图片。旧协议占位不是这种句子，仍留在历史之外。</summary>
+        internal static bool IsCompanionActionMoment(MomentRecord moment)
+        {
+            if (moment == null || !string.Equals(moment.Role, "system_event", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var text = (moment.Content ?? string.Empty).Trim();
+            return text.StartsWith("我说话", StringComparison.Ordinal) ||
+                   text.StartsWith("我发表情", StringComparison.Ordinal) ||
+                   text.StartsWith("我发了一张图片", StringComparison.Ordinal);
+        }
+
         // 每条记录保留独立边界。时间只由发生时刻决定，不随新一轮的“现在”改写。
         private static string FormatHistoryMoment(MomentRecord moment, PairIdentity pair, bool isPublic)
         {
             var observation = moment.Role == MomentTypes.PerceptionRole || MomentTypes.IsObservation(moment.Type);
-            var speaker = observation ? "感知" : pair.IsCompanionMoment(moment.Role) ? "我" : pair.Username;
-            if (isPublic && !pair.IsCompanionMoment(moment.Role) && !observation)
+            var self = pair.IsCompanionMoment(moment.Role) || IsCompanionActionMoment(moment);
+            var speaker = observation ? "感知" : self ? "我" : pair.Username;
+            if (isPublic && !self && !observation)
             {
                 var environment = EnvironmentLogic.FromMoment(moment);
                 speaker = string.IsNullOrWhiteSpace(environment?.SpeakerName) ? "参与者" : environment.SpeakerName;

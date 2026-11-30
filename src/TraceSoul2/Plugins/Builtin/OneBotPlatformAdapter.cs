@@ -297,33 +297,32 @@ namespace TraceSoul2.Plugins.Builtin
                     // 文字已经暂存时，把它接到同一条消息结尾；普通图片和生图仍单独发送。
                     if (IsStickerAsset(file))
                     {
-                        canonicalContent = OneBotPlatformPrompts.SendStickerMoment;
+                        canonicalContent = OneBotPlatformPrompts.Expression(message.Text);
                         deferred = owner.TryAppendSegment(payload, context);
                         summary = deferred ? "已把图片表情追加到 QQ 文字消息结尾。" : "已通过 QQ 发送图片表情。";
                         break;
                     }
-                    canonicalContent = OneBotPlatformPrompts.SendImageMoment;
+                    canonicalContent = OneBotPlatformPrompts.Picture(message.Text);
                     summary = "已通过 QQ 发送图片。";
                     break;
                 case TraceOutboundKinds.Sticker:
                     var faceId = (message.File ?? string.Empty).Trim();
                     if (faceId.Length == 0) throw new InvalidOperationException("QQ 表情需要 face id。");
                     payload = "[CQ:face,id=" + faceId + "]";
+                    canonicalContent = OneBotPlatformPrompts.Expression(message.Text);
                     if (owner.TryAppendSegment(payload, context))
                     {
-                        canonicalContent = OneBotPlatformPrompts.SendStickerMoment;
                         summary = "已把表情追加到 QQ 文字消息结尾。";
                         deferred = true;
                         break;
                     }
-                    canonicalContent = "[QQ 表情：face#" + faceId + "]";
                     summary = "已通过 QQ 发送表情（face#" + faceId + "）。";
                     break;
                 case TraceOutboundKinds.Voice:
                     var voiceFile = (message.File ?? string.Empty).Trim();
                     if (voiceFile.Length == 0) throw new InvalidOperationException("QQ 语音需要音频文件路径。");
                     payload = "[CQ:record,file=" + voiceFile.Replace(",", "%2C") + "]";
-                    canonicalContent = OneBotPlatformPrompts.SendVoiceMoment;
+                    canonicalContent = OneBotPlatformPrompts.Spoken(message.Text);
                     summary = "已通过 QQ 发送语音。";
                     break;
                 default:
@@ -344,8 +343,8 @@ namespace TraceSoul2.Plugins.Builtin
                 deferred ? "QQ 出站已暂存" : "QQ 出站动作完成",
                 timer.ElapsedMilliseconds, "kind=" + message.Kind);
 
-            // 「已发送」是她在世界的物理痕迹：文字是她的话（伴侣角色，进对话流）；
-            // 表情/图片等附件也真实发出去了，以事件角色进 Moment——痕迹在，但不混进对话历史。
+            // 文字用伴侣角色进入对话。语音、表情和图片仍记为事件，正文写成「我说话」「我发表情」「我发了一张图片」，
+            // 后续历史只收这些具体句子，不收旧的协议占位。
             var pair = context.Services.Storage.LoadPairIdentity();
             var isText = string.Equals(message.Kind, TraceOutboundKinds.Text, StringComparison.Ordinal);
             var canonical = new PluginEventData
