@@ -74,7 +74,7 @@ namespace TraceSoul2.Logic
 
         private static KernelLogic.DeferredTurnWork PrepareCore(TracePluginServices services, string context, string traceId)
         {
-            if (services?.Storage is not SqliteMemoryManager store || (services.ReviewLlm ?? services.Llm) == null)
+            if (services?.Storage is not SqliteMemoryManager store || (services.MaintenanceLlm ?? services.Llm) == null)
                 return null;
             var day = MemoryDayLogic.CurrentDayKey(DateTimeOffset.Now);
             Piece[] Snapshot() => new[]
@@ -84,7 +84,7 @@ namespace TraceSoul2.Logic
             };
             var pending = Snapshot().Where(x => x != null && NeedsRefine(store, x)).ToList();
             if (pending.Count == 0) return null;
-            var llm = services.ReviewLlm ?? services.Llm;
+            var llm = services.MaintenanceLlm ?? services.Llm;
             return new KernelLogic.DeferredTurnWork(traceId, async token =>
             {
                 var results = new List<(Piece piece, Saved reading)>();

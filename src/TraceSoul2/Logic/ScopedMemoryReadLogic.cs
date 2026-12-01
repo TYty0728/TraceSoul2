@@ -99,17 +99,40 @@ public static class ScopedMemoryReadLogic
         body.AppendLine("时间含义：事件按已保存的索引锚点筛选，原文按记录时间筛选；记录中的回顾、计划和实际发生须结合原话区分。");
         if (labels.Count>0) body.AppendLine("主题范围仅含已归类切片及其原件；尚未归类的原文不自动纳入该主题。");
         var refs=new List<string>();
-        var selectedEntries=scope.Kind=="sources" ? new List<EventEntryRecord>() : RankEntries(turn,query,entries).Take(6).ToList();
+        var shown=new List<string>();
+        var selectedEntries=new List<EventEntryRecord>();
+        if (scope.Kind!="sources")
+        {
+            foreach (var entry in RankEntries(turn,query,entries))
+            {
+                var index=indexMap[entry.IndexId];
+                var text=Collapse(index.EventSummary,entry.Summary,entry.Detail);
+                if (text.Length==0 || shown.Any(existing=>Covered(existing,text))) continue;
+                shown.Add(text);
+                selectedEntries.Add(entry);
+                if (selectedEntries.Count>=6) break;
+            }
+        }
         if (selectedEntries.Count>0) body.AppendLine("【事件切片候选】");
         foreach (var entry in selectedEntries)
         {
             var index=indexMap[entry.IndexId];
             body.AppendLine("索引时间="+Time(index.TimeUnixMs)+"；情境="+entry.Realm);
-            body.AppendLine(Excerpt((index.EventSummary ?? "")+"\n"+entry.Summary+"\n"+entry.Detail,query,650,out _));
+            body.AppendLine(Excerpt(Collapse(index.EventSummary,entry.Summary,entry.Detail),query,650,out _));
             refs.Add("event_entry:"+entry.Id);
         }
-        var selectedSources=sourcePool.Select(x=>new {Source=x,Score=Match(query,x.Content)})
-            .Where(x=>x.Score>0).OrderByDescending(x=>x.Score).ThenByDescending(x=>x.Source.CreatedUnixMs).Take(6).Select(x=>x.Source).ToList();
+        var selectedSources=new List<MomentRecord>();
+        foreach (var item in sourcePool.Select(x=>new {Source=x,Score=Match(query,x.Content)})
+            .Where(x=>x.Score>0).OrderByDescending(x=>x.Score).ThenByDescending(x=>x.Source.CreatedUnixMs))
+        {
+            var content=item.Source.Content ?? "";
+            if (shown.Any(existing=>Covered(existing,content))) continue;
+            shown.RemoveAll(existing=>Covered(content,existing));
+            selectedSources.RemoveAll(existing=>Covered(content,existing.Content));
+            shown.Add(content);
+            selectedSources.Add(item.Source);
+            if (selectedSources.Count>=6) break;
+        }
         if (selectedSources.Count>0) body.AppendLine("【原始记录候选；记录时间不必然是事情发生时间】");
         foreach (var source in selectedSources)
         {
@@ -138,6 +161,43 @@ public static class ScopedMemoryReadLogic
             if (score>0 && !scores.ContainsKey(entry.Id)) scores[entry.Id]=score*.5f;
         }
         return scores.OrderByDescending(x=>x.Value).ThenBy(x=>x.Key).Select(x=>byId[x.Key]);
+    }
+
+    // 日复盘把同一句摘要同时写入索引、条目和细节开头。返回时只留包含关系里更完整的一层。
+    private static string Collapse(params string[] parts)
+    {
+        var kept=new List<string>();
+        foreach (var part in parts)
+        {
+            var text=(part ?? "").Replace("\r\n","\n").Trim();
+            if (text.Length==0 || kept.Any(existing=>Covered(existing,text))) continue;
+            kept.RemoveAll(existing=>Covered(text,existing));
+            kept.Add(text);
+        }
+        return string.Join("\n",kept);
+    }
+
+    private static bool Covered(string whole,string part)
+    {
+        var covered=Compact(part);
+        var container=Compact(whole);
+        if (covered.Length==0 || container.Length==0) return false;
+        if (container==covered) return true;
+        return covered.Length>=8 && container.Contains(covered,StringComparison.Ordinal);
+    }
+
+    private static string Compact(string value)
+    {
+        var builder=new StringBuilder();
+        var pendingSpace=false;
+        foreach (var ch in (value ?? "").Trim())
+        {
+            if (char.IsWhiteSpace(ch)) { pendingSpace=builder.Length>0; continue; }
+            if (pendingSpace) builder.Append(' ');
+            pendingSpace=false;
+            builder.Append(ch);
+        }
+        return builder.ToString();
     }
 
     private static float Match(string query,string content)

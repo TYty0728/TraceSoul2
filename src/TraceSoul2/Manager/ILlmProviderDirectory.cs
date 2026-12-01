@@ -2,12 +2,13 @@ using System.Collections.Generic;
 
 namespace TraceSoul2.Manager
 {
-    /// <summary>用途槽：主模型（思考与表达） / JEV决策 / 复盘 / 识图多模态 / 生图 / 语音。插件按槽或供应商解析。</summary>
+    /// <summary>用途槽：主模型（思考与表达） / JEV决策 / 整理 / 复盘 / 识图多模态 / 生图 / 语音。插件按槽或供应商解析。</summary>
     public static class LlmSlotNames
     {
         public const string Chat = "chat";
         public const string Thinking = "thinking"; // Legacy alias of Chat; no independent selection.
         public const string Jev = "jev";
+        public const string Maintenance = "maintenance";
         public const string Review = "review";
         public const string Multimodal = "multimodal";
         public const string Image = "image";

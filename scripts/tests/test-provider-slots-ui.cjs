@@ -6,7 +6,7 @@ const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '../../Tools/Host/wwwroot/index.html'), 'utf8');
 assert.ok(!html.includes('slotThinking') && !html.includes('开口走思考槽'));
 assert.ok(html.includes('启用模型推理'));
-const nodes = Object.fromEntries(['Chat', 'Jev', 'Review', 'Multimodal', 'Speech', 'Image']
+const nodes = Object.fromEntries(['Chat', 'Jev', 'Maintenance', 'Review', 'Multimodal', 'Speech', 'Image']
   .map(name => ['slot' + name, { value: '', innerHTML: '' }]));
 const writes = [];
 const sandbox = {
@@ -44,7 +44,7 @@ vm.runInContext(`providerCache.push({ id: 'native', type: 'openrouter_decisions'
 sandbox.renderSlots();
 assert.match(nodes.slotJev.innerHTML, /native\|\|jev-native/);
 assert.doesNotMatch(nodes.slotJev.innerHTML, /native-off/);
-for (const name of ['Chat', 'Review', 'Multimodal', 'Speech', 'Image'])
+for (const name of ['Chat', 'Maintenance', 'Review', 'Multimodal', 'Speech', 'Image'])
   assert.doesNotMatch(nodes['slot' + name].innerHTML, /native\|\|/, '原生决策不能出现在非 JEV 槽');
 assert.match(nodes.slotJev.innerHTML, /聊天协议，旧配置/);
 vm.runInContext(`providerCache.push({id:'qwen', type:'qwen_tts', models:[
@@ -52,7 +52,7 @@ vm.runInContext(`providerCache.push({id:'qwen', type:'qwen_tts', models:[
 ]});`, sandbox);
 sandbox.renderSlots();
 assert.match(nodes.slotSpeech.innerHTML, /qwen\|\|qwen3-tts-local/);
-for (const name of ['Chat', 'Jev', 'Review', 'Multimodal', 'Image'])
+for (const name of ['Chat', 'Jev', 'Maintenance', 'Review', 'Multimodal', 'Image'])
   assert.doesNotMatch(nodes['slot' + name].innerHTML, /qwen\|\|/, '千问TTS即使残留错误用途也不能进入非语音槽');
 
 (async () => {

@@ -19,7 +19,7 @@ internal static partial class Program
         using var store = new SqliteMemoryManager(":memory:");
         store.SavePairIdentity("本人", "同伴", "称呼");
         var llm = new MaintenanceProbe();
-        var services = new TracePluginServices(store, new HierarchicalVectorRouterLogic(new FakeEncoder())) { ReviewLlm = llm };
+        var services = new TracePluginServices(store, new HierarchicalVectorRouterLogic(new FakeEncoder())) { MaintenanceLlm = llm };
         const string root = "maintenance";
         TraceTurnContext Turn(string id, string platform = "builtin.dialogue", bool publicInput = false) => new(root,
             new MomentRecord { Id = id, ConversationId = root, Content = "已经谈完了，回去吧。", Role = "本人", CreatedUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },

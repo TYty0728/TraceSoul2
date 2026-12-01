@@ -87,6 +87,14 @@ internal static partial class Program
         var result=Read(("query","洗头"),("period","yesterday"));
         Require(probe.Calls.Last().Ids.ToHashSet().SetEquals(new[]{"entry-start","entry-late","entry-food"}),
             "日期与受众在语义检索之前收窄；按索引锚点而非晚一天复盘写入时间筛选");
+        int Copies(string payload, string marker)
+        {
+            var count = 0;
+            for (var from = 0; (from = payload.IndexOf(marker, from, StringComparison.Ordinal)) >= 0; from += marker.Length) count++;
+            return count;
+        }
+        Require(Copies(result.Payload, "洗头零点标记") == 1 && Copies(result.Payload, "洗头昨日末尾标记") == 1 &&
+            Copies(result.Payload, "没有切片的原文标记") == 1, "同一句摘要和已被事件包含的原文只保留一次");
         Require(result.Payload.Contains("没有切片的原文标记") && result.Payload.Contains("工具观察标记") &&
             !result.Payload.Contains("旧日标记") && !result.Payload.Contains("今天标记") && !result.Payload.Contains("另一主体标记") &&
             !result.Payload.Contains("长期口味认知标记"),"日期查询覆盖原件与工具观察，不混入范围外资料或当前认知");

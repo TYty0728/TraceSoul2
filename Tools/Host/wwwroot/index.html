@@ -846,8 +846,6 @@
           <div class="row">
             <div class="nogrow"><label>向量拼装条数 top_k（1-10，默认 3）</label>
               <input id="nerveTopK" type="number" min="1" max="10" style="width:90px" /></div>
-            <div><label>子代理小模型槽（空=当前提供商低温 0.1）</label>
-              <select id="nerveProvider"></select></div>
             <div class="nogrow"><label>&nbsp;</label><button class="primary" onclick="saveNerve()">保存记忆神经设置</button></div>
           </div>
           <div class="row">
@@ -884,10 +882,11 @@
         <div class="box">
           <h2>默认用途槽</h2>
           <p class="muted">测试使用已保存的供应商配置，发起一次简短请求并显示状态。识图槽测试文字连通性；语音请使用供应商试听。</p>
-          <p class="muted">主模型统一承担思考与表达。「启用模型推理」只调整该模型的推理参数，不切换供应商或模型。<b>复盘</b>给每日身份复盘和日构建用（关思考、稳 JSON）；留空则跟主模型但关掉思考。<b>识图多模态</b>专门看她发来的图，看见的结果再交给心智；留空则只知道发了图，不会假装看见。语音、生图器官可跟对应槽，也可在插件齿轮里指定供应商。</p>
+          <p class="muted">主模型统一承担思考与表达。「启用模型推理」只调整该模型的推理参数，不切换供应商或模型。<b>整理</b>负责轮后关注与场景、今日事件短句和超长阅读稿；留空则用当前主模型，关闭思考，温度 0.1。<b>复盘</b>负责日终事件、认知、身份卡、周月晋升和手动身份重整（关思考、稳 JSON）；留空则跟主模型但关掉思考。复盘温度只作用于复盘槽。<b>识图多模态</b>专门看她发来的图，看见的结果再交给心智；留空则只知道发了图，不会假装看见。语音、生图器官可跟对应槽，也可在插件齿轮里指定供应商。</p>
           <div class="slot-grid">
             <div><label>主模型</label><select id="slotChat" onchange="$('slotChatTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotChat', 'chat', this)">测试</button><span id="slotChatTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>JEV（决策）</label><select id="slotJev" onchange="$('slotJevTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotJev', 'jev', this)">测试</button><span id="slotJevTestStatus" class="muted" role="status" aria-live="polite"></span></div>
+            <div><label>整理</label><select id="slotMaintenance" onchange="$('slotMaintenanceTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotMaintenance', 'maintenance', this)">测试</button><span id="slotMaintenanceTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>复盘</label><select id="slotReview" onchange="$('slotReviewTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotReview', 'review', this)">测试</button><span id="slotReviewTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>识图多模态</label><select id="slotMultimodal" onchange="$('slotMultimodalTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotMultimodal', 'multimodal', this)">测试</button><span id="slotMultimodalTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>语音</label><select id="slotSpeech"></select></div>
@@ -900,7 +899,7 @@
             <div class="nogrow"><label>&nbsp;</label><button onclick="saveReviewSettings()">保存复盘温度</button></div>
           </div>
           <p id="reviewSettingsStatus" class="muted">加载中…</p>
-          <p class="muted">只影响身份复盘和日构建，不改变聊天温度。低温度减少输出随机性；模型仍可能返回格式错误。模型有固定参数限制时遵循其协议。已在运行的构建下次启动才采用新设置。失败后请到「记忆 → 错误保护」恢复日构建，再检查并开始。</p>
+          <p class="muted">只影响复盘槽和日构建，不改变聊天温度，也不改变整理槽的 0.1。低温度减少输出随机性；模型仍可能返回格式错误。模型有固定参数限制时遵循其协议。已在运行的构建下次启动才采用新设置。失败后请到「记忆 → 错误保护」恢复日构建，再检查并开始。</p>
         </div>
         <div class="box">
           <h2>主模型备用顺序</h2>
@@ -911,7 +910,7 @@
             <div><label>&nbsp;</label><button class="primary" onclick="saveMainFallbacks()">保存备用顺序</button></div>
           </div>
           <p id="mainFallbackStatus" class="muted">加载中…</p>
-          <p class="muted">留空可关闭备用。保存只影响之后的新轮次；复盘、JEV、识图、语音和生图仍用各自设置。已发送的回复和已执行的动作不会因切换而重做。</p>
+          <p class="muted">留空可关闭备用。保存只影响之后的新轮次；整理、复盘、JEV、识图、语音和生图仍用各自设置。已发送的回复和已执行的动作不会因切换而重做。</p>
         </div>
         <div class="box">
           <div class="prov-add">
@@ -2952,6 +2951,7 @@
   function renderSlots() {
     fillSlotSelect($("slotChat"), "chat", slotCache.chat, false);
     fillSlotSelect($("slotJev"), "jev", slotCache.jev, true);
+    fillSlotSelect($("slotMaintenance"), "chat", slotCache.maintenance, true);
     fillSlotSelect($("slotReview"), "chat", slotCache.review, true);
     fillSlotSelect($("slotMultimodal"), "multimodal", slotCache.multimodal, true);
     fillSlotSelect($("slotSpeech"), "speech", slotCache.speech, true);
@@ -3161,6 +3161,7 @@
       await api("/providers/slots", "PUT", {
         chat: parseSlotValue($("slotChat").value),
         jev: parseSlotValue($("slotJev").value),
+        maintenance: parseSlotValue($("slotMaintenance").value),
         review: parseSlotValue($("slotReview").value),
         multimodal: parseSlotValue($("slotMultimodal").value),
         speech: parseSlotValue($("slotSpeech").value),
@@ -3221,7 +3222,7 @@
   }
   async function testSlotModel(selectId, slot, button) {
     const selection = $(selectId).value;
-    const target = selection ? parseSlotValue(selection) : (slot === 'review' ? slotCache.chat : null);
+    const target = selection ? parseSlotValue(selection) : (slot === 'review' || slot === 'maintenance' ? slotCache.chat : null);
     const status = $(selectId + 'TestStatus');
     if (!target?.providerId || !target.model) { status.textContent = '请先选择模型'; return; }
     if (button.disabled) return;
@@ -3578,22 +3579,15 @@
     try {
       const n = await api("/memory/nerve");
       $("nerveTopK").value = n.top_k || 3;
-      const provs = await api("/providers");
-      $("nerveProvider").innerHTML =
-        `<option value="">（当前提供商，低温 0.1）</option>` +
-        provs.map(p => `<option value="${esc(p.id)}">${esc(p.id)} / ${esc(p.model || "")}</option>`).join("");
-      $("nerveProvider").value = n.provider_id || "";
       $("nerveStatus").textContent =
-        `子代理：${esc(n.effective_provider_id)} / ${esc(n.effective_model)}｜` +
         `向量模型：${esc(n.vector_model)}｜条目向量：${n.vectors_count} 条｜` +
-        (n.ready ? "就绪（子代理定位 + 语义拼装）" : "未就绪（退回字符路由）");
+        (n.ready ? "向量召回就绪" : "向量未就绪，召回退回词项匹配");
     } catch (e) { $("nerveStatus").textContent = "状态不可用：" + e.message; }
   }
   async function saveNerve() {
     try {
       await api("/memory/nerve", "PUT", {
-        top_k: parseInt($("nerveTopK").value) || 3,
-        provider_id: $("nerveProvider").value
+        top_k: parseInt($("nerveTopK").value) || 3
       });
       logLine("记忆神经设置已保存");
       await loadNerve();

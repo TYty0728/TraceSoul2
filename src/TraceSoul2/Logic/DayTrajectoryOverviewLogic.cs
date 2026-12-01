@@ -73,7 +73,7 @@ namespace TraceSoul2.Logic
 
         private static KernelLogic.DeferredTurnWork PrepareCore(TracePluginServices services, string context, string traceId, bool startup)
         {
-            if (services.Storage is not SqliteMemoryManager store || (services.ReviewLlm ?? services.Llm) == null)
+            if (services.Storage is not SqliteMemoryManager store || (services.MaintenanceLlm ?? services.Llm) == null)
                 return null;
             var day = MemoryDayLogic.CurrentDayKey(DateTimeOffset.Now);
             var key = Key(context, day);
@@ -133,7 +133,7 @@ namespace TraceSoul2.Logic
             var marker = JsonSerializer.Serialize(entries.Select(x => x.Id).OrderBy(x => x).ToList());
             if (!startup) store.SavePluginDocument(StoreId, attemptedKey, marker);
             else store.SavePluginDocument(StoreId, key + ":attempt:v3", marker);
-            var llm = services.ReviewLlm ?? services.Llm;
+            var llm = services.MaintenanceLlm ?? services.Llm;
             var messages = new List<DeepSeekMessageData> {
                 new("system", "按给出的时段，把今天的经历重新梳理成事件短句。同一时段里围绕同一件事的记录合成一句，重复提及的事情只留下关键变化。每句直接写谁做了什么、事情有什么变化，15～25字，不超过60字。" +
                     "例如：她醒来叫我，我应声陪她赖床。又如：原定去公园，因下雨改到周末。" +

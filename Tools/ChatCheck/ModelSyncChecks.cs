@@ -17,7 +17,7 @@ internal static partial class Program
             var store = MakeFallbackStore(path, ("primary", "https://primary.invalid", null),
                 ("secondary", "https://secondary.invalid", null));
             store.UpsertModel("secondary", "kept", false, new List<string> { "multimodal" });
-            foreach (var slot in new[] { "jev", "review", "multimodal", "image", "speech" })
+            foreach (var slot in new[] { "jev", "maintenance", "review", "multimodal", "image", "speech" })
                 store.SetSlot(slot, "secondary", "secondary-model");
             var primaryBefore = JsonSerializer.Serialize(store.Get("primary"));
             var synced = store.MergeFetched("secondary", new[] { " kept ", "kept", "new-chat", "gpt-image-test" });

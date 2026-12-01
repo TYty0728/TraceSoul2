@@ -77,6 +77,60 @@ internal static partial class Program
             }
         }
         finally { Directory.Delete(root, true); }
+        await RunMaintenanceSlotChecksAsync();
         Console.WriteLine("Model test checks passed: both protocols, success/failure, single request, configuration and protection isolation.");
+    }
+
+    private static async Task RunMaintenanceSlotChecksAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "maintenance-slot-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var server = new FailureHttpServer(200, FallbackOk);
+            var path = Path.Combine(root, "providers.json");
+            var store = new LlmProviderStore(path);
+            store.Upsert(new LlmProviderRecord { id = "default", baseUrl = server.Url, model = "chat-model",
+                apiKey = "test", temperature = 1.6f, maxTokens = 8192, thinkingEnabled = true, reasoningEffort = "high" });
+            store.SetSlot(LlmSlotNames.Review, "default", "review-model");
+            store.SetReviewTemperature(0.2f);
+            var messages = new List<DeepSeekMessageData> { new("user", "Return JSON") };
+            await store.CreateMaintenanceClient().CompleteJsonAsync(messages);
+            await store.CreateReviewClient().CompleteJsonAsync(messages);
+            using (var chore = JsonDocument.Parse(server.Requests[0]))
+            using (var review = JsonDocument.Parse(server.Requests[1]))
+            {
+                Require(chore.RootElement.GetProperty("model").GetString() == "chat-model" &&
+                    chore.RootElement.GetProperty("temperature").GetSingle() == 0.1f &&
+                    chore.RootElement.GetProperty("max_tokens").GetInt32() == 4096,
+                    "整理槽留空时用当前主模型，温度 0.1，不继承聊天高温和长输出上限");
+                Require(review.RootElement.GetProperty("model").GetString() == "review-model" &&
+                    review.RootElement.GetProperty("temperature").GetSingle() == 0.2f,
+                    "复盘槽保持自己的模型和复盘温度");
+            }
+            store.SetSlot(LlmSlotNames.Maintenance, "default", "chore-model");
+            await store.CreateMaintenanceClient().CompleteJsonAsync(messages);
+            using (var chosen = JsonDocument.Parse(server.Requests[2]))
+                Require(chosen.RootElement.GetProperty("model").GetString() == "chore-model" &&
+                    chosen.RootElement.GetProperty("temperature").GetSingle() == 0.1f,
+                    "整理槽指定模型后不再跟着主模型，温度仍是 0.1");
+            var probe = (DeepSeekClientManager)store.CreateTestClient("default", "chore-model", LlmSlotNames.Maintenance);
+            Require(!probe.ConfigSnapshot.ThinkingEnabled && probe.ConfigSnapshot.Temperature == 0.1f &&
+                probe.ConfigSnapshot.MaxTokens == 4096 && probe.ConfigSnapshot.TimeoutSeconds != 600,
+                "整理槽测试沿用关思考、0.1 和普通超时");
+
+            var imported = new LlmProviderStore(Path.Combine(root, "imported.json"));
+            imported.Upsert(new LlmProviderRecord { id = "Kept", model = "small-model", apiKey = "test", baseUrl = server.Url });
+            Require(imported.AdoptLegacyNerveProvider("kept") &&
+                imported.Slots()[LlmSlotNames.Maintenance].providerId == "Kept" &&
+                imported.Slots()[LlmSlotNames.Maintenance].model == "small-model",
+                "记忆页旧的子代理提供商迁入整理槽，并保留该供应商当前模型");
+            imported.SetSlot(LlmSlotNames.Maintenance, "", "");
+            Require(!imported.AdoptLegacyNerveProvider("kept") &&
+                string.IsNullOrEmpty(imported.Slots()[LlmSlotNames.Maintenance].providerId),
+                "整理槽清空后不再从旧子代理设置写回");
+        }
+        finally { Directory.Delete(root, true); }
+        Console.WriteLine("Maintenance slot checks passed: empty fallback, explicit model, review isolation and one-time nerve import.");
     }
 }

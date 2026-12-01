@@ -166,6 +166,7 @@ namespace TraceSoul2.Host
                         ? new LlmSlotRef()
                         : new LlmSlotRef { providerId = chat.id, model = chat.model ?? string.Empty },
                     [LlmSlotNames.Jev] = CloneSlot(data.jev),
+                    [LlmSlotNames.Maintenance] = CloneSlot(data.maintenance),
                     [LlmSlotNames.Review] = CloneSlot(data.review),
                     [LlmSlotNames.Multimodal] = CloneSlot(data.multimodal),
                     [LlmSlotNames.Image] = CloneSlot(data.image),
@@ -214,14 +215,14 @@ namespace TraceSoul2.Host
                     if (incoming.baseUrl != null) item.baseUrl = incoming.baseUrl.Trim();
                     DecisionsClient.ValidateConfiguration(item);
                     if (string.Equals(data.currentId, id, StringComparison.OrdinalIgnoreCase) ||
-                        new[] { data.review, data.multimodal, data.image, data.speech, data.mainFallbacks?.secondary, data.mainFallbacks?.tertiary }.Any(s =>
+                        new[] { data.maintenance, data.review, data.multimodal, data.image, data.speech, data.mainFallbacks?.secondary, data.mainFallbacks?.tertiary }.Any(s =>
                             string.Equals(s?.providerId, id, StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException("请先将该供应商从主模型及非 JEV 槽移除，再改为 Decisions 协议。");
                 }
                 if (LlmProviderCatalog.IsTts(item.type))
                 {
                     if (string.Equals(data.currentId, id, StringComparison.OrdinalIgnoreCase) ||
-                        new[] { data.jev, data.review, data.multimodal, data.image, data.mainFallbacks?.secondary, data.mainFallbacks?.tertiary }.Any(s =>
+                        new[] { data.jev, data.maintenance, data.review, data.multimodal, data.image, data.mainFallbacks?.secondary, data.mainFallbacks?.tertiary }.Any(s =>
                             string.Equals(s?.providerId, id, StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException("请先从非语音用途槽移除此供应商，再改为TTS协议。");
                     if (string.IsNullOrWhiteSpace(item.voice)) item.voice = "character";
@@ -292,6 +293,7 @@ namespace TraceSoul2.Host
                 if (string.Equals(data.currentId, item.id, StringComparison.OrdinalIgnoreCase))
                     data.currentId = data.providers.FirstOrDefault(x => LlmProviderCatalog.IsChat(x.type))?.id ?? "";
                 ClearSlotIf(data.jev, item.id);
+                ClearSlotIf(data.maintenance, item.id);
                 ClearSlotIf(data.review, item.id);
                 ClearSlotIf(data.multimodal, item.id);
                 ClearSlotIf(data.image, item.id);
@@ -368,7 +370,7 @@ namespace TraceSoul2.Host
                 // A successful discovery replaces membership, while retained models keep user settings.
                 item.models.RemoveAll(x => !available.Contains(x.id));
                 if (!available.Contains(item.model ?? string.Empty)) item.model = string.Empty;
-                foreach (var slot in new[] { data.jev, data.review, data.multimodal, data.image, data.speech,
+                foreach (var slot in new[] { data.jev, data.maintenance, data.review, data.multimodal, data.image, data.speech,
                     data.mainFallbacks?.secondary, data.mainFallbacks?.tertiary })
                 {
                     if (slot != null && string.Equals(slot.providerId, id, StringComparison.OrdinalIgnoreCase) &&
@@ -433,6 +435,7 @@ namespace TraceSoul2.Host
                     item.model = next == null ? string.Empty : next.id;
                 }
                 DropSlotModel(data.jev, id, modelId);
+                DropSlotModel(data.maintenance, id, modelId);
                 DropSlotModel(data.review, id, modelId);
                 DropSlotModel(data.multimodal, id, modelId);
                 DropSlotModel(data.image, id, modelId);
@@ -464,20 +467,22 @@ namespace TraceSoul2.Host
                     throw new ArgumentException("此模型使用专用测试入口。");
                 if (string.IsNullOrWhiteSpace(item.apiKey))
                     throw new ArgumentException("请先保存供应商 API Key。");
-                var review = slot == "review";
-                var config = ToConfig(item, model, review || slot == "multimodal" ? false : null);
+                var review = slot == LlmSlotNames.Review;
+                var maintenance = slot == LlmSlotNames.Maintenance;
+                var config = ToConfig(item, model, review || maintenance || slot == "multimodal" ? false : null);
                 if (review)
                 {
                     config.Temperature = data.reviewTemperature ?? 0.2f;
                     config.TimeoutSeconds = 600;
                 }
+                if (maintenance) ApplyMaintenanceConfig(config);
                 return LlmProviderCatalog.IsGeminiNative(item.type)
                     ? new GeminiClientManager(config, singleAttempt: true)
                     : new DeepSeekClientManager(config, singleAttempt: true);
             }
         }
 
-        private ILlmClient CreateConfiguredClient(string id, string model, bool? thinkingOverride, bool review, bool reviewAttempt = false)
+        private ILlmClient CreateConfiguredClient(string id, string model, bool? thinkingOverride, bool review, bool reviewAttempt = false, bool maintenance = false)
         {
             lock (gate)
             {
@@ -493,7 +498,8 @@ namespace TraceSoul2.Host
                     config.Temperature = data.reviewTemperature ?? 0.2f;
                     config.TimeoutSeconds = 600;
                 }
-                // Share provider backoff for routine review; an explicit review attempt owns its outer budget.
+                if (maintenance) ApplyMaintenanceConfig(config);
+                // 日终尝试自带外层预算。轮后整理走 CreateMaintenanceClient，不占用复盘温度。
                 ILlmClient client = LlmProviderCatalog.IsGeminiNative(item.type)
                     ? new GeminiClientManager(config, singleAttempt: review, retryTransientFailures: !reviewAttempt)
                     : new DeepSeekClientManager(config, singleAttempt: review, retryTransientFailures: !reviewAttempt);
@@ -578,9 +584,58 @@ namespace TraceSoul2.Host
         public ILlmClient CreateReviewClient(string providerOverride, string modelOverride)
             => CreateReviewClientCore(providerOverride, modelOverride, false);
 
-        // A daily attempt owns its budget; the shared slot also serves routine maintenance.
+        // 日终尝试自带外层预算。轮后三项整理使用 CreateMaintenanceClient。
         public ILlmClient CreateReviewAttemptClient(string providerOverride = null, string modelOverride = null)
             => CreateReviewClientCore(providerOverride, modelOverride, true);
+
+        /// <summary>整理槽。指定则用该模型；留空用当前主模型。关闭思考，温度固定 0.1，不读复盘温度。</summary>
+        public ILlmClient CreateMaintenanceClient()
+        {
+            string providerId;
+            string model;
+            lock (gate)
+            {
+                var refer = data.maintenance;
+                if (refer != null && !string.IsNullOrWhiteSpace(refer.providerId))
+                {
+                    providerId = refer.providerId;
+                    model = string.IsNullOrWhiteSpace(refer.model) ? null : refer.model;
+                }
+                else
+                {
+                    providerId = data.currentId;
+                    model = null;
+                }
+            }
+            return CreateConfiguredClient(providerId, model, false, false, maintenance: true);
+        }
+
+        /// <summary>把记忆页旧的子代理提供商迁入整理槽一次。已有整理槽或已经迁过时不覆盖。</summary>
+        public bool AdoptLegacyNerveProvider(string providerId)
+        {
+            lock (gate)
+            {
+                if (data.nerveProviderImported) return false;
+                data.nerveProviderImported = true;
+                if (!string.IsNullOrWhiteSpace(providerId) &&
+                    string.IsNullOrWhiteSpace(data.maintenance?.providerId))
+                {
+                    var item = Find(providerId);
+                    if (item != null && LlmProviderCatalog.IsChat(item.type) && !string.IsNullOrWhiteSpace(item.apiKey))
+                        data.maintenance = new LlmSlotRef { providerId = item.id, model = item.model ?? string.Empty };
+                }
+                SaveUnsafe();
+                return true;
+            }
+        }
+
+        private static void ApplyMaintenanceConfig(DeepSeekConfigData config)
+        {
+            config.Temperature = 0.1f;
+            config.MaxTokens = 4096;
+            config.ThinkingEnabled = false;
+            config.ReasoningEffort = string.Empty;
+        }
 
         private ILlmClient CreateReviewClientCore(string providerOverride, string modelOverride, bool reviewAttempt)
         {
@@ -878,6 +933,7 @@ namespace TraceSoul2.Host
         private LlmSlotRef SlotOf(string slot)
         {
             if (string.Equals(slot, LlmSlotNames.Jev, StringComparison.OrdinalIgnoreCase)) return data.jev;
+            if (string.Equals(slot, LlmSlotNames.Maintenance, StringComparison.OrdinalIgnoreCase)) return data.maintenance;
             if (string.Equals(slot, LlmSlotNames.Review, StringComparison.OrdinalIgnoreCase)) return data.review;
             if (string.Equals(slot, LlmSlotNames.Multimodal, StringComparison.OrdinalIgnoreCase)) return data.multimodal;
             if (string.Equals(slot, LlmSlotNames.Image, StringComparison.OrdinalIgnoreCase)) return data.image;
@@ -888,6 +944,7 @@ namespace TraceSoul2.Host
         private void AssignSlot(string slot, LlmSlotRef value)
         {
             if (string.Equals(slot, LlmSlotNames.Jev, StringComparison.OrdinalIgnoreCase)) data.jev = value;
+            else if (string.Equals(slot, LlmSlotNames.Maintenance, StringComparison.OrdinalIgnoreCase)) data.maintenance = value;
             else if (string.Equals(slot, LlmSlotNames.Review, StringComparison.OrdinalIgnoreCase)) data.review = value;
             else if (string.Equals(slot, LlmSlotNames.Multimodal, StringComparison.OrdinalIgnoreCase)) data.multimodal = value;
             else if (string.Equals(slot, LlmSlotNames.Image, StringComparison.OrdinalIgnoreCase)) data.image = value;
@@ -920,8 +977,8 @@ namespace TraceSoul2.Host
         {
             slot = (slot ?? string.Empty).Trim().ToLowerInvariant();
             if (slot == "thinking") return LlmSlotNames.Chat; // Legacy plugin/role alias.
-            if (slot == "chat" || slot == "jev" || slot == "review" || slot == "multimodal" ||
-                slot == "image" || slot == "speech")
+            if (slot == "chat" || slot == "jev" || slot == "maintenance" || slot == "review" ||
+                slot == "multimodal" || slot == "image" || slot == "speech")
                 return slot;
             if (slot == "vision") return LlmSlotNames.Multimodal;
             if (slot == "tts" || slot == "voice") return LlmSlotNames.Speech;
@@ -1033,6 +1090,8 @@ namespace TraceSoul2.Host
             [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
             public LlmSlotRef thinking { get; set; }
             public LlmSlotRef jev { get; set; }
+            public LlmSlotRef maintenance { get; set; }
+            public bool nerveProviderImported { get; set; }
             public LlmSlotRef review { get; set; }
             public float? reviewTemperature { get; set; }
             public LlmSlotRef multimodal { get; set; }

@@ -166,7 +166,7 @@ internal static partial class Program
                 .Select(x => x.Split(' ')[0]).ToList();
             return System.Text.Json.JsonSerializer.Serialize(new { events = ids.Select(id => new { text = "整理事件" + id, sources = new[] { id } }) });
         } };
-        var services = new TracePluginServices(store, new HierarchicalVectorRouterLogic(new FakeEncoder())) { ReviewLlm = llm };
+        var services = new TracePluginServices(store, new HierarchicalVectorRouterLogic(new FakeEncoder())) { MaintenanceLlm = llm };
         var work = DayTrajectoryOverviewLogic.PrepareStartup(services, context);
         var commit = await work.AnalyzeAsync(default);
         Require(commit != null, "长日概览可产生有界整理结果");
@@ -195,7 +195,7 @@ internal static partial class Program
         string Answer(IEnumerable<string> refs) => System.Text.Json.JsonSerializer.Serialize(new { events = new[] {
             new { text = "读书并整理笔记。", sources = refs.ToArray() } } });
         var model = new AgentSequenceLlm(Answer(Enumerable.Range(0, 16).Select(i => "n" + i)), Answer(new[] { "g0", "n0" }));
-        var services = new TracePluginServices(store, new HierarchicalVectorRouterLogic(new FakeEncoder())) { ReviewLlm = model };
+        var services = new TracePluginServices(store, new HierarchicalVectorRouterLogic(new FakeEncoder())) { MaintenanceLlm = model };
         Seed("startup", 17);
         var work = DayTrajectoryOverviewLogic.PrepareStartup(services, "startup");
         var turn = new TraceTurnContext("startup", new MomentRecord { ConversationId = "startup" }, new(), 0, true, services,
@@ -210,22 +210,22 @@ internal static partial class Program
             DayTrajectoryOverviewLogic.Read(store, "startup", day).Count == 1 && store.GetDayTrajectoryEntries("startup", day).Count == 17,
             "所有原件整理完成，结果保持且重复启动不增加调用");
         Seed("startup-failed", 1);
-        services.ReviewLlm = new AgentSequenceLlm("{\"events\":[{\"text\":\"未知来源\",\"sources\":[\"missing\"]}]}");
+        services.MaintenanceLlm = new AgentSequenceLlm("{\"events\":[{\"text\":\"未知来源\",\"sources\":[\"missing\"]}]}");
         work = DayTrajectoryOverviewLogic.PrepareStartup(services, "startup-failed");
         await (await work.AnalyzeAsync(default))(default);
         Require(DayTrajectoryOverviewLogic.PrepareStartup(services, "startup-failed") == null &&
             DayTrajectoryLogic.ReadOverview(store, "startup-failed", day).Text.Contains("读完一页书"),
             "失败留原文并持久记住同一快照，不因重启反复调用");
         Seed("startup-interrupted", 1);
-        services.ReviewLlm = new AgentSequenceLlm(Answer(new[] { "n0" }));
+        services.MaintenanceLlm = new AgentSequenceLlm(Answer(new[] { "n0" }));
         work = DayTrajectoryOverviewLogic.PrepareStartup(services, "startup-interrupted");
         // 模拟排队后进程退出，没有完成分析或提交；下一次启动应恢复。
         Require(DayTrajectoryOverviewLogic.PrepareStartup(services, "startup-interrupted") != null,
             "排队后未完成的任务不伪装成已处理，后续启动可恢复");
-        services.ReviewLlm = null;
+        services.MaintenanceLlm = null;
         Require(DayTrajectoryOverviewLogic.PrepareStartup(services, "startup-interrupted") == null &&
             DayTrajectoryOverviewLogic.PrepareStartup(services, "empty") == null, "没有可用模型或记录时启动不发请求");
-        Console.WriteLine("Startup overview checks passed: no chat needed, review-only client, tail batch, persistent completion/failure and interrupted recovery.");
+        Console.WriteLine("Startup overview checks passed: no chat needed, maintenance client, tail batch, persistent completion/failure and interrupted recovery.");
     }
 
     private static async Task RunCompactDayOverviewChecksAsync()
@@ -312,7 +312,7 @@ internal static partial class Program
             "{\"step\":\"finish\",\"reply\":\"在听。\",\"today\":\"读完第一章。\"}",
             "{\"step\":\"finish\",\"reply\":\"在听。\",\"today\":\"写下阅读感受。\"}");
         var review = new AgentSequenceLlm("{\"events\":[{\"text\":\"读完第一章，写下阅读感受。\",\"sources\":[\"n0\",\"n1\",\"n2\"]}]}");
-        services.ReviewLlm = review;
+        services.MaintenanceLlm = review;
         KernelLogic.DeferredTurnWork deferred = null;
         for (var i = 0; i < 3; i++)
         {
@@ -328,7 +328,7 @@ internal static partial class Program
         var commit = await deferred.AnalyzeAsync(default);
         await commit(default);
         Require(review.Requests.Count == 1 && DayTrajectoryLogic.ReadOverview(store, "kernel-overview", MemoryDayLogic.CurrentDayKey(DateTimeOffset.Now))
-            .Text.Contains("读完第一章，写下阅读感受"), "真实内核到复盘模型再到阅读视图的完整链路");
+            .Text.Contains("读完第一章，写下阅读感受"), "真实内核到整理模型再到阅读视图的完整链路");
     }
 
     private static async Task RunLifeReadingBudgetChecksAsync()

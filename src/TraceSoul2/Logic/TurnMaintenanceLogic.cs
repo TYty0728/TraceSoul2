@@ -31,7 +31,7 @@ namespace TraceSoul2.Logic
         {
             if (string.IsNullOrWhiteSpace(decision?.maintenance_reason) || turn.Environment == null || EnvironmentLogic.IsPublic(turn) ||
                 turn.Services.Storage is not SqliteMemoryManager store) return null;
-            var llm = turn.Services.ReviewLlm ?? turn.Services.Llm;
+            var llm = turn.Services.MaintenanceLlm ?? turn.Services.Llm;
             if (llm == null) return null;
             var root = PuzzleViewLogic.Root(turn);
             var subject = SubjectRuntimeLogic.Read(store, root);

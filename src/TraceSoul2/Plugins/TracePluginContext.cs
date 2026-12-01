@@ -53,10 +53,13 @@ namespace TraceSoul2.Plugins
         /// <summary>Shared image library and emotion scoring; independent of a particular platform plugin.</summary>
         public IExpressionLibrary Expressions { get; set; }
 
-        /// <summary>记忆神经子代理专用小模型（宿主注入；为 null 时退回字符路由）。</summary>
+        /// <summary>旧记忆定位入口仍可读此客户端。当前 Agent 不调用它；宿主放的是整理槽客户端。</summary>
         public ILlmClient NerveLlm { get; set; }
 
-        /// <summary>复盘专用（日构建 / identity.review）。未指定槽时由宿主回落到开口关思考。</summary>
+        /// <summary>轮后关注、今日事件短句和阅读稿合并。未注入时沿用本轮 Llm。</summary>
+        public ILlmClient MaintenanceLlm { get; set; }
+
+        /// <summary>日终复盘、周月晋升和身份重整。未指定槽时由宿主回落到开口并关掉思考。</summary>
         public ILlmClient ReviewLlm { get; set; }
 
         /// <summary>

@@ -360,7 +360,8 @@ namespace TraceSoul2.Logic
                     builder.AppendLine("- " + RealmLabel(entry.Realm));
                     if (!string.IsNullOrWhiteSpace(entry.Summary) && entry.Summary.Trim() != index?.EventSummary?.Trim())
                         builder.AppendLine(entry.Summary.Trim());
-                    if (!string.IsNullOrWhiteSpace(entry.Detail)) builder.AppendLine(entry.Detail.Trim());
+                    var detail = WithoutRepeatedPrefix(entry.Detail, index?.EventSummary, entry.Summary);
+                    if (detail.Length > 0) builder.AppendLine(detail);
                 }
             }
             return builder.ToString().TrimEnd();
@@ -405,6 +406,18 @@ namespace TraceSoul2.Logic
             TraceRealmValues.ExplicitFiction => "共同创作的虚构情节",
             _ => "已整理的经历（情境未分类）"
         };
+
+        private static string WithoutRepeatedPrefix(string detail, params string[] priors)
+        {
+            detail = (detail ?? "").Trim();
+            foreach (var prior in priors)
+            {
+                var head = (prior ?? "").Trim();
+                if (head.Length == 0 || !detail.StartsWith(head, StringComparison.Ordinal)) continue;
+                return detail.Substring(head.Length).Trim();
+            }
+            return detail;
+        }
 
         private static string FormatDate(long unixMs)
         {

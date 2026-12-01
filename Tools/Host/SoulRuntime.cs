@@ -74,7 +74,6 @@ namespace TraceSoul2.Host
         private HierarchicalVectorRouterLogic router;
         private MemoryRecallEngine recallEngine;
         private OnnxBgeEncoder encoder;
-        private string nerveProviderId;
         private bool disposed;
 
         public string ConversationId { get { return DefaultConversationId; } }
@@ -126,6 +125,7 @@ namespace TraceSoul2.Host
             Providers = new LlmProviderStore(Path.Combine(DataDirectory, "llm-providers.json"));
             services.Providers = Providers;
             services.ReviewLlm = Providers.CreateReviewClient();
+            services.MaintenanceLlm = Providers.CreateMaintenanceClient();
             services.ContextPack = new LlmContextAssembler();
             Plugins = new TracePluginManager(Store, services);
             Plugins.Discover(typeof(DialogueTracePlugin).Assembly);
@@ -181,7 +181,15 @@ namespace TraceSoul2.Host
             // 记忆神经已改造成新事件结构（event_indexes/event_entries），只读召回，强制启用
             // （历史版本曾因引用已删除的旧表而把它持久化为禁用）。构筑与浸染仍由每日管线完成。
             Plugins.SetEnabled("builtin.memory", true);
-            NerveSettings = MemoryNerveSettings.Load(Path.Combine(DataDirectory, "memory-nerve.json"));
+            var nervePath = Path.Combine(DataDirectory, "memory-nerve.json");
+            NerveSettings = MemoryNerveSettings.Load(nervePath);
+            if (Providers.AdoptLegacyNerveProvider(NerveSettings.ProviderId) &&
+                !string.IsNullOrWhiteSpace(NerveSettings.ProviderId))
+            {
+                NerveSettings.ProviderId = string.Empty;
+                NerveSettings.Save(nervePath);
+                services.MaintenanceLlm = Providers.CreateMaintenanceClient();
+            }
             TryWireMemoryEngine(services);
             RebuildOntology();
             if (!AutomaticWorkPaused)
@@ -261,9 +269,10 @@ namespace TraceSoul2.Host
             return new { minMinutes, maxMinutes };
         }
 
-        /// <summary>注入记忆神经的子代理小模型与 BGE 语义向量引擎；失败则退回字符路由。</summary>
+        /// <summary>注入 BGE 语义向量；整理模型在 LLM 槽，不在这里选择。</summary>
         private void TryWireMemoryEngine(TracePluginServices services)
         {
+            services.NerveLlm = Providers.CreateMaintenanceClient();
             try
             {
                 var modelDir = Path.Combine(AppContext.BaseDirectory, "Models", "BgeSmallZh");
@@ -278,44 +287,12 @@ namespace TraceSoul2.Host
                 services.SetRouter(router);
                 services.Recall = recallEngine;
                 services.Embedding = new BgeEmbeddingService(encoder);
-                services.NerveLlm = BuildNerveClient();
-                servicesNerveReady = services.NerveLlm != null;
-                Emit("记忆神经：子代理小模型 + BGE 语义向量已就绪（标签路由与拼装共用，top_k=" + recallEngine.DefaultTopK + "）");
+                Emit("记忆向量已就绪（top_k=" + recallEngine.DefaultTopK + "）。整理模型在 LLM 槽。");
             }
             catch (Exception exception)
             {
-                Emit("记忆神经引擎未就绪（退回字符路由）：" + exception.Message);
+                Emit("记忆向量未就绪（召回退回词项匹配）：" + exception.Message);
             }
-        }
-
-        /// <summary>
-        /// 子代理小模型：优先用设置里指定的提供商槽（provider_id），否则用当前提供商
-        /// 并压低温（0.1）与关闭思考。找不到可用 Key 时返回 null（插件走字符路由兜底）。
-        /// </summary>
-        private ILlmClient BuildNerveClient()
-        {
-            var wanted = string.IsNullOrWhiteSpace(NerveSettings.ProviderId)
-                ? Providers.CurrentId
-                : NerveSettings.ProviderId;
-            var record = Providers.Get(wanted) ?? Providers.Get(Providers.CurrentId);
-            if (record == null || string.IsNullOrWhiteSpace(record.apiKey)) return null;
-            nerveProviderId = record.id;
-            var config = new DeepSeekConfigData
-            {
-                ProviderId = record.id,
-                ApiKey = record.apiKey,
-                BaseUrl = record.baseUrl,
-                Model = record.model,
-                Temperature = 0.1f,
-                TopP = record.topP <= 0 ? 1f : record.topP,
-                MaxTokens = 4096,
-                TimeoutSeconds = record.timeout <= 0 ? 120 : record.timeout,
-                TransientErrorRetries = record.transientRetries,
-                ThinkingEnabled = false,
-                ReasoningEffort = string.Empty,
-                EmptyContentRetries = 1
-            };
-            return new ProtectedLlmClient(new DeepSeekClientManager(config), Providers.Protection);
         }
 
         /// <summary>记忆神经状态（控制台设置区展示）。</summary>
@@ -324,16 +301,11 @@ namespace TraceSoul2.Host
             return new
             {
                 top_k = recallEngine == null ? NerveSettings.TopK : recallEngine.DefaultTopK,
-                provider_id = NerveSettings.ProviderId ?? string.Empty,
-                effective_provider_id = nerveProviderId ?? Providers.CurrentId,
-                effective_model = Providers.Get(nerveProviderId ?? Providers.CurrentId)?.model ?? string.Empty,
                 vector_model = encoder == null ? string.Empty : encoder.ModelId,
                 vectors_count = vectorStore.CountEntryEmbeddings(),
-                ready = recallEngine != null && servicesNerveReady
+                ready = recallEngine != null
             };
         }
-
-        private bool servicesNerveReady;
         private TracePluginServices liveServices;
         private ExternalPluginLoader externalPlugins;
 
@@ -454,23 +426,15 @@ namespace TraceSoul2.Host
             return new { id, displayName, form };
         }
 
-        /// <summary>更新记忆神经设置：top_k 与子代理提供商槽，立即生效并落盘。</summary>
+        /// <summary>更新向量拼装条数。模型选择在 LLM 的整理槽。</summary>
         public object UpdateNerve(int topK, string providerId)
         {
-            if (string.IsNullOrWhiteSpace(providerId)) providerId = string.Empty;
-            if (!string.IsNullOrWhiteSpace(providerId) && Providers.Get(providerId) == null)
-                throw new InvalidOperationException("没有这个语言模型提供商：" + providerId);
+            _ = providerId;
             NerveSettings.TopK = Math.Max(1, Math.Min(10, topK <= 0 ? NerveSettings.TopK : topK));
-            NerveSettings.ProviderId = providerId;
+            if (!string.IsNullOrEmpty(NerveSettings.ProviderId)) NerveSettings.ProviderId = string.Empty;
             NerveSettings.Save(Path.Combine(DataDirectory, "memory-nerve.json"));
             if (recallEngine != null) recallEngine.DefaultTopK = NerveSettings.TopK;
-            if (liveServices != null)
-            {
-                liveServices.NerveLlm = BuildNerveClient();
-                servicesNerveReady = liveServices.NerveLlm != null;
-            }
-            Emit("记忆神经设置已更新：top_k=" + NerveSettings.TopK + "，子代理提供商=" +
-                 (string.IsNullOrEmpty(NerveSettings.ProviderId) ? "当前提供商" : NerveSettings.ProviderId));
+            Emit("记忆神经设置已更新：top_k=" + NerveSettings.TopK);
             return NerveStatus();
         }
 
@@ -478,6 +442,8 @@ namespace TraceSoul2.Host
         {
             if (liveServices == null) return;
             liveServices.ReviewLlm = Providers.CreateReviewClient();
+            liveServices.MaintenanceLlm = Providers.CreateMaintenanceClient();
+            liveServices.NerveLlm = Providers.CreateMaintenanceClient();
         }
 
         public object Status()
@@ -1250,6 +1216,7 @@ namespace TraceSoul2.Host
             {
                 chat = PublicSlot(slots, LlmSlotNames.Chat),
                 jev = PublicSlot(slots, LlmSlotNames.Jev),
+                maintenance = PublicSlot(slots, LlmSlotNames.Maintenance),
                 review = PublicSlot(slots, LlmSlotNames.Review),
                 multimodal = PublicSlot(slots, LlmSlotNames.Multimodal),
                 image = PublicSlot(slots, LlmSlotNames.Image),
@@ -1529,7 +1496,7 @@ namespace TraceSoul2.Host
         }
     }
 
-    /// <summary>记忆神经设置：向量拼装条数 + 子代理提供商槽。保存在数据目录 memory-nerve.json。</summary>
+    /// <summary>记忆神经设置：向量拼装条数。旧的 providerId 只在首次启动时迁入整理槽。</summary>
     public sealed class MemoryNerveSettings
     {
         public int TopK { get; set; } = 3;

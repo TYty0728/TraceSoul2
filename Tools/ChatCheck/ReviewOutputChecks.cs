@@ -26,7 +26,7 @@ internal static partial class Program
             var messages = new List<DeepSeekMessageData> { new("user", "Return JSON.") };
             using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             Require(await shared.CompleteJsonAsync(messages, bound.Token) == "{}" && server.Calls == 2,
-                "Routine maintenance shares provider backoff and recovers without daily cooldown");
+                "复盘客户端共享供应商退避，并在不进入日终冷却时恢复");
             Require(await shared.CompleteJsonAsync(messages, bound.Token) == "{}" && server.Calls == 4,
                 "Shared client keeps independent per-call retry budgets");
             using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
