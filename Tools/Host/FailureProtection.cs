@@ -242,7 +242,7 @@ namespace TraceSoul2.Host
         }
 
         private static readonly Regex SensitiveDetail = new Regex(
-            @"secret-key|private-chat|private upstream|api[_ -]?key|bearer\s|sk-[A-Za-z0-9]|key_[A-Za-z0-9]|authorization\s*[:=]",
+            @"secret-key|private-chat|private[-_ ]upstream|api[_ -]?key|bearer\s|sk-[A-Za-z0-9]|key_[A-Za-z0-9]|authorization\s*[:=]",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
         private static readonly Regex QueryString = new Regex(@"https?://[^\s""'<>]+",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);

@@ -142,7 +142,10 @@ def main():
                     assert len(maintenance_calls) == 1, 'State update must not repeat the dialogue fallback chain'
                     assert maintenance_calls[0][1]['messages'] != calls[0][1]['messages']
                     assert api('/providers/slots')['chat']['providerId'] == 'default'
-                    assert not api('/runtime/failures'), 'Recovered inference must not send a failure notification'
+                    failures = api('/runtime/failures')
+                    assert len(failures) == 2 and all(
+                        item['nonBlocking'] and item['label'] == '语言模型请求失败' and 'HTTP 503' in item['reason']
+                        for item in failures), 'Recovered inference records each failed channel without its raw upstream text'
                     api('/providers/main-fallbacks', 'PUT', {'secondary': {}, 'tertiary': {}})
                     assert not api('/providers/main-fallbacks')['secondary']['providerId']
                     assert len(calls) == len(expected_calls)
