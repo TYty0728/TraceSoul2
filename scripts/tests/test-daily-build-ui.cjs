@@ -16,7 +16,8 @@ let posts = 0;
 let settingsWrites = 0;
 let lastAlert = '';
 let status = { day: '2026-09-20', days: ['2026-09-18', '2026-09-20'],
-  providerId: 'review', model: 'test', reviewTemperature: 0.2, providerOverride: true, busy: false, ready: false,
+  providerId: 'chat', model: 'dialogue', organizerProviderId: 'organize', organizerModel: 'summary',
+  reviewTemperature: 0.2, providerOverride: true, busy: false, ready: false,
   historicalFailures: [{ day: '2026-09-18', stage: '事件观察', reason: 'HTTP 402' }],
   recentAttempts: [], blockers: ['模型通道已暂停'] };
 const sandbox = { $: id => nodes[id], document: { createElement: () => new Element() },
@@ -48,7 +49,9 @@ vm.runInContext(html.slice(settingsStart, settingsEnd), sandbox);
   assert.equal(posts, 0, '检查不能直接启动付费构建');
   assert.equal(nodes.dailyStart.disabled, true);
   assert.match(nodes.dailyPreflight.children.map(x => x.textContent).join('\n'), /2026-09-18.*402/);
-  assert.match(nodes.dailyPreflight.children.map(x => x.textContent).join('\n'), /复盘温度：0.2/);
+  assert.match(nodes.dailyPreflight.children.map(x => x.textContent).join('\n'), /筛选、排序和身份卡：chat \/ dialogue/);
+  assert.match(nodes.dailyPreflight.children.map(x => x.textContent).join('\n'), /总结整理：organize \/ summary/);
+  assert.match(nodes.dailyPreflight.children.map(x => x.textContent).join('\n'), /判断温度：0\.2/);
   assert.match(nodes.dailyPreflight.children.map(x => x.textContent).join('\n'), /服务器环境变量覆盖/);
   await sandbox.startDailyPlan();
   assert.equal(posts, 0, '存在阻塞时不能提交');
