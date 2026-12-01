@@ -662,7 +662,9 @@ namespace TraceSoul2.Migrate
             if (!wholeBatch) input["current"] = new { current.Narrative, current.Mood, current.RelationshipLens };
             if (UsesDailyReflection(state)) input = new Dictionary<string, object> {
                 ["day"] = state.Day, ["pair"] = context.RequirePair(), ["reflection"] = state.Reflection.summary,
-                ["cards"] = allowedCards.Select(c => new { c.slot, c.purpose }) };
+                ["cards"] = allowedCards.Select(c => new {
+                    c.slot, c.purpose, current_body = cards.Single(x => x.Slot == c.slot).Body,
+                    max_chars = IdentityCardSlotValues.BodyLimit(c.slot) }) };
             var messages = new List<DeepSeekMessageData> {
                 new("system", UsesDailyReflection(state) ? ReflectedRuntimePrompt(state) : ReviewIdentity(state) + (UsesSubjectiveReview(state)
                     ? "【3/3 更新当前状态】回到我此刻的感受，整理经历这一天之后，我怎样理解自己、对方与我们的关系。身份卡是我回顾的出发点，结合当天经历和本轮新理解写出现在的我。" : "【4/4 更新当前状态】") + (wholeBatch
@@ -751,7 +753,9 @@ namespace TraceSoul2.Migrate
                     throw new InvalidOperationException("生成期间认知依据已改变，不提交过期卡片。");
                 foreach (var card in output.cards)
                     context.Store.SaveDerivedIdentityCard(MigrationContext.ConversationId, card.slot, card.body.Trim(),
-                        card.cognition_refs.Select(i => evidence[i - 1].Id).ToList(), state.SourceIds.LastOrDefault(), completeReview: wholeBatch);
+                        CardSources(context, state, cards.Single(c => c.Slot == card.slot), card.slot,
+                            card.cognition_refs.Select(i => evidence[i - 1].Id)),
+                        state.SourceIds.LastOrDefault(), completeReview: wholeBatch);
                 var patch = new InnerRuntimeWriteData { narrative = output.runtime.narrative.Trim(), mood = output.runtime.mood.Trim(),
                     relationship_update = output.runtime.relationship_lens.Trim() };
                 var live = context.Store.LoadOrCreateInnerRuntime(MigrationContext.ConversationId);

@@ -528,8 +528,9 @@ namespace TraceSoul2.Host
                         ? new GeminiClientManager(config, singleAttempt: true, retryTransientFailures: true)
                         : new DeepSeekClientManager(config, singleAttempt: true, retryTransientFailures: true));
                 }
-                // Only an exhausted route becomes a persistent error; a recovered request is successful.
-                return clients.Count == 0 ? null : new ProtectedLlmClient(new MainModelFallbackClient(clients, log), Protection);
+                // 整轮耗尽仍由外层报告。中途失败的通道单独留下 error，供 QQ 通知，不暂停对话。
+                return clients.Count == 0 ? null : new ProtectedLlmClient(
+                    new MainModelFallbackClient(clients, log, Protection), Protection);
             }
         }
 

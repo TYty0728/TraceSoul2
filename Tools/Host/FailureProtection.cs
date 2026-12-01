@@ -68,7 +68,16 @@ namespace TraceSoul2.Host
             => Report("review-backlog:" + day, "复盘待整理积压（" + day + "）", "自动补做预算已耗尽，原始经历和已完成结果保留；请检查待整理字段或模型输出。", "warning");
 
         public void Report(string key, string label, Exception error)
-            => Report(key, label, SafeReason(error), "error", Diagnostic(error));
+            => Report(key, label, NoticeReason(error), "error", Diagnostic(error));
+
+        // 某一通道的请求失败单独成报。备用模型随后成功也不算整轮失败，但仍把这条 error 发给 QQ。
+        public void ReportRequestFailure(string providerId, string model, Exception error)
+        {
+            if (!IsUpstreamRequestFailure(error)) return;
+            var who = string.IsNullOrWhiteSpace(model) ? providerId : providerId + " / " + model;
+            Report("llm:" + providerId + ":" + model + ":" + RequestFailureKind(error),
+                "语言模型请求失败", who + "：" + NoticeReason(error), "error", Diagnostic(error));
+        }
 
         private void Report(string key, string label, string reason, string severity, string diagnostic = null)
         {
@@ -146,6 +155,98 @@ namespace TraceSoul2.Host
             return string.Join("\n", rows);
         }
 
+        // QQ 和错误保护页使用。分类仍在，请求失败另附已脱敏的上游 error。
+        public static string NoticeReason(Exception error)
+        {
+            if (error is MainModelFallbackException)
+                return string.IsNullOrWhiteSpace(error.Message) ? SafeReason(error) : error.Message;
+            var category = SafeReason(error);
+            var detail = SafeErrorDetail(error);
+            return string.IsNullOrWhiteSpace(detail) ? category : category + "\n" + detail;
+        }
+
+        public static bool IsUpstreamRequestFailure(Exception error)
+        {
+            for (var depth = 0; error != null && depth < 4; depth++, error = error.InnerException)
+            {
+                if (error is LlmContentRejectedException || error is MainModelFallbackException) return false;
+                if (error is TimeoutException || error is System.Net.Http.HttpRequestException) return true;
+                if (Regex.IsMatch(error.Message ?? "", @"(?:API|HTTP)\s+[45]\d\d", RegexOptions.IgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        public static string SafeErrorDetail(Exception error)
+        {
+            for (var depth = 0; error != null && depth < 4; depth++, error = error.InnerException)
+            {
+                var match = Regex.Match(error.Message ?? "",
+                    @"(?:语言模型|Gemini)\s+(?:API|上游失败 HTTP)\s+[45]\d\d:\s*(.+)",
+                    RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                if (!match.Success) continue;
+                var detail = ReadableProviderError(match.Groups[1].Value);
+                if (string.IsNullOrWhiteSpace(detail)) return null;
+                if (SensitiveDetail.IsMatch(detail)) return null;
+                detail = QueryString.Replace(detail, matchUrl =>
+                {
+                    var url = matchUrl.Value.TrimEnd('.', ',', ';', ')', ']', '。');
+                    var query = url.IndexOf('?');
+                    var hash = url.IndexOf('#');
+                    var cut = query >= 0 && hash >= 0 ? Math.Min(query, hash) : Math.Max(query, hash);
+                    return cut >= 0 ? url.Substring(0, cut) : url;
+                });
+                detail = Regex.Replace(detail, @"\s+", " ").Trim();
+                if (detail.Length > 400) detail = detail.Substring(0, 400) + "…";
+                return detail;
+            }
+            return null;
+        }
+
+        private static string RequestFailureKind(Exception error)
+        {
+            for (var depth = 0; error != null && depth < 4; depth++, error = error.InnerException)
+            {
+                var status = Regex.Match(error.Message ?? "", @"(?:API|HTTP)\s*([45]\d\d)", RegexOptions.IgnoreCase);
+                if (status.Success) return status.Groups[1].Value;
+                if (error is TimeoutException) return "timeout";
+                if (error is System.Net.Http.HttpRequestException) return "network";
+            }
+            return "request";
+        }
+
+        private static string ReadableProviderError(string detail)
+        {
+            detail = (detail ?? "").Trim();
+            if (detail.Length == 0 || detail == "{}" || detail == "null") return null;
+            if (detail[0] != '{' && detail[0] != '[') return detail;
+            try
+            {
+                using var document = JsonDocument.Parse(detail);
+                return ReadErrorMessage(document.RootElement);
+            }
+            catch (JsonException) { return null; }
+        }
+
+        private static string ReadErrorMessage(JsonElement element)
+        {
+            if (element.ValueKind != JsonValueKind.Object) return null;
+            if (element.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
+            {
+                var text = message.GetString();
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+            if (element.TryGetProperty("error", out var nested))
+                return ReadErrorMessage(nested);
+            return null;
+        }
+
+        private static readonly Regex SensitiveDetail = new Regex(
+            @"secret-key|private-chat|private upstream|api[_ -]?key|bearer\s|sk-[A-Za-z0-9]|key_[A-Za-z0-9]|authorization\s*[:=]",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        private static readonly Regex QueryString = new Regex(@"https?://[^\s""'<>]+",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
         public static string SafeReason(Exception error)
         {
             if (error is MainModelFallbackException) return "主模型及已配置备用通道均失败，详情请查看后台日志";
@@ -181,7 +282,7 @@ namespace TraceSoul2.Host
                 message.Contains("结构化输出", StringComparison.Ordinal) ||
                 (message.Contains("输出", StringComparison.Ordinal) && message.Contains("缺少", StringComparison.Ordinal)))
                 return "模型输出格式或必填字段校验失败";
-            // 不把上游正文、Key、URL、提示词或私聊内容转发给 QQ。
+            // 分类文本不带上游原文。密钥、提示词和私聊也不进入 NoticeReason 附上的 error。
             if (error?.InnerException != null) return SafeReason(error.InnerException);
             return "任务执行或模型输出校验失败，详情请查看后台日志";
         }

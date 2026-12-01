@@ -253,9 +253,13 @@ internal static partial class Program
             Require(client.ProviderId == "tertiary" && client.Model == "tertiary-model" &&
                 ((ILlmEndpoint)client).BaseUrl == third.Url && ((ILlmUsageReporter)client).LastUsage != null,
                 "实际供应商、模型、地址和用量跟随成功通道");
-            Require(store.Protection.List().Count == 0 && logs.Count(x => x.Contains("主模型切换")) == 2 &&
+            var reports = store.Protection.List();
+            Require(reports.Count == (firstStatus == 200 ? 1 : 2) && reports.All(x => x.NonBlocking &&
+                    !x.Reason.Contains("secret-key") && !x.Reason.Contains("private upstream")) &&
+                reports.Any(x => x.Reason.Contains("unavailable")) &&
+                logs.Count(x => x.Contains("主模型切换")) == 2 &&
                 logs.All(x => !x.Contains("secret-key") && !x.Contains("private upstream")),
-                "备用成功不产生失败报告，切换日志不含上游正文");
+                "备用成功后仍保留失败通道的 error 供 QQ 通知，切换日志不含密钥或上游私密正文：" + firstStatus);
             var bodies = new[] { first.Requests.Single(), second.Requests.Single(), third.Requests.Single() }
                 .Select(x => JsonDocument.Parse(x).RootElement.GetProperty("messages").GetRawText()).ToList();
             Require(bodies.Distinct().Count() == 1, "三通道使用完全相同的身份和本轮消息，不复制新主体");
@@ -283,8 +287,8 @@ internal static partial class Program
             try { await client.CompleteJsonAsync(messages); throw new Exception("Expected failure"); }
             catch (MainModelFallbackException error)
             { Require(error.Message.Contains("primary") && error.Message.Contains("tertiary"), "最终错误包含各通道安全诊断"); }
-            Require(primary.Calls == 1 && second.Calls == 1 && third.Calls == 1 && store.Protection.List().Count == 1,
-                "三通道耗尽只报告一次，不循环");
+            Require(primary.Calls == 1 && second.Calls == 1 && third.Calls == 1 && store.Protection.List().Count == 4,
+                "三通道各报告一次请求失败，整轮再汇总一次，不循环");
             await ExpectFailureAsync(() => client.CompleteJsonAsync(messages));
             Require(primary.Calls + second.Calls + third.Calls == 3, "耗尽的本轮客户端不能重新花费");
         }
@@ -298,6 +302,20 @@ internal static partial class Program
                 ("secondary", second.Url, native ? null : LlmProviderCatalog.GoogleGenAi));
             await store.CreateCurrentClient().CompleteTextAsync(messages);
             Require(primary.Calls == 1 && second.Calls == 1, "Gemini 原生与兼容协议遵守每级一次");
+        }
+        using (var quota = new FailureHttpServer(429, "{\"error\":{\"message\":\"You've reached your usage limit for gemini-4-argon. See https://one.google.com/ai?foo=secret\"}}"))
+        using (var recovered = new FailureHttpServer(200, FallbackOk))
+        {
+            var store = MakeFallbackStore(Path.Combine(root, "quota-notice", "providers.json"),
+                ("primary", quota.Url, null), ("secondary", recovered.Url, null));
+            Require((await store.CreateCurrentClient().CompleteJsonAsync(messages)).Contains("ok"), "额度失败后备用仍完成回复");
+            var report = store.Protection.List().Single();
+            Require(report.Key.StartsWith("llm:primary:primary-model:429") && report.NonBlocking &&
+                report.Label == "语言模型请求失败" && report.Reason.Contains("HTTP 429") &&
+                report.Reason.Contains("usage limit for gemini-4-argon") &&
+                report.Reason.Contains("https://one.google.com/ai") && !report.Reason.Contains("foo=secret") &&
+                !report.Diagnostic.Contains("usage limit"),
+                "请求失败的 error 进入 QQ 通知，查询串和诊断原文不进入");
         }
     }
 

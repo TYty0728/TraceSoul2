@@ -55,8 +55,14 @@ internal static partial class Program
                 Require(root.GetProperty("reflection").GetString() == reflection && !root.TryGetProperty("events", out _) &&
                     !root.TryGetProperty("cognitions", out _) && !messages.Any(m => m.content.Contains("细节材料标记") || m.content.Contains("认知标记")),
                     "最终环节只读回顾与身份视角，不再次收到事件或认知正文");
-                Require(root.GetProperty("cards").EnumerateArray().All(c => !c.TryGetProperty("allowed_cognition_refs", out _)),
-                    "最终模型不需要猜未见过的认知编号，来源由程序关联");
+                Require(root.GetProperty("cards").EnumerateArray().All(c => !c.TryGetProperty("allowed_cognition_refs", out _) && !c.TryGetProperty("target_chars", out _)),
+                    "最终模型不需要猜未见过的认知编号，也没有字数目标");
+                Require(system.Contains("不为了变短") && system.Contains("当天的碎片"),
+                    "落卡只改仍成立的一处，不按字数重切，也不收进当天碎片");
+                var standing = root.GetProperty("cards").EnumerateArray().Where(c => c.GetProperty("slot").GetString() == "relation").ToList();
+                if (standing.Count == 1)
+                    Require(standing[0].GetProperty("current_body").GetString() == "四卡起点_relation" && standing[0].GetProperty("max_chars").GetInt32() == 600,
+                        "可更新的关系卡带着现有正文和硬上限");
                 if (failOnce) { failOnce = false; throw new InvalidOperationException("最终环节测试中断"); }
                 if (mode == "no_cognition") return "{\"cards\":[],\"runtime\":{\"mood\":\"踏实\"}}";
                 return TraceJson.ToJson(new { cards = new[] { new { slot = mode == "unbacked_card" ? "self" : "relation", body = "我们愿意说出顾虑，也愿意听见彼此。" } },

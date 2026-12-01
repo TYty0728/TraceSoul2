@@ -76,6 +76,11 @@ internal static partial class Program
                 }
                 Require(root.TryGetProperty("reflection", out _) && !root.TryGetProperty("events", out _) && !root.TryGetProperty("cognitions", out _),
                     "状态仅接收回顾而不重发前两份列表");
+                Require(system.Contains("不为了变短") && system.Contains("当天的碎片"), "联合回顾落卡不为字数重切，也不收进当天碎片");
+                var standing = root.GetProperty("cards").EnumerateArray().Where(c => c.GetProperty("slot").GetString() == "relation").ToList();
+                if (standing.Count == 1)
+                    Require(standing[0].GetProperty("current_body").GetString() == "联合四卡_relation" && standing[0].GetProperty("max_chars").GetInt32() == 600,
+                        "可更新的关系卡带着现有正文和硬上限");
                 return "{\"cards\":[],\"runtime\":{\"mood\":\"踏实\"}}";
             } };
             if (mode == "rollback")

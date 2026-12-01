@@ -31,6 +31,14 @@ internal static partial class Program
             Require(diagnostic.Contains(nameof(ThrowDiagnosticProbe)) && diagnostic.Contains("InvalidOperationException") &&
                 diagnostic.Contains("IOException") && !diagnostic.Contains("secret-key") && !diagnostic.Contains("private-chat") &&
                 !diagnostic.Contains("https://"), "持久诊断保留异常类型及调用位置，排除原始异常正文");
+            var quotaNotice = FailureProtection.NoticeReason(new InvalidOperationException(
+                "语言模型 API 429: You've reached your usage limit for this model (resets in 3 hours)."));
+            Require(quotaNotice.Contains("HTTP 429") && quotaNotice.Contains("usage limit") && quotaNotice.Contains("resets in 3 hours"),
+                "请求失败通知保留上游 error");
+            Require(FailureProtection.NoticeReason(new InvalidOperationException("语言模型 API 402: secret-key private-chat"))
+                    == "模型账户余额不足（HTTP 402）" &&
+                FailureProtection.SafeErrorDetail(new InvalidOperationException("Gemini API 500: {\"error\":{\"message\":\"private upstream secret-key\"}}")) == null,
+                "密钥和私聊正文不进入通知");
             Require(FailureProtection.SafeReason(new InvalidOperationException(
                 "语言模型连续两次返回不可用的结构化输出。首次错误：summary 当前453字，这一段最多332字。"))
                 == "模型输出超出已写明的篇幅", "篇幅失败不能被说成格式错误");

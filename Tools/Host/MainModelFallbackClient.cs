@@ -14,6 +14,7 @@ namespace TraceSoul2.Host
     {
         private readonly IReadOnlyList<ILlmClient> clients;
         private readonly Action<string> log;
+        private readonly FailureProtection protection;
         private readonly List<string> failures = new List<string>();
         private int current;
         private ILlmClient Active => clients[Math.Min(current, clients.Count - 1)];
@@ -22,12 +23,13 @@ namespace TraceSoul2.Host
         public string BaseUrl => (Active as ILlmEndpoint)?.BaseUrl;
         public LlmUsageData LastUsage => current < clients.Count ? (Active as ILlmUsageReporter)?.LastUsage : null;
 
-        public MainModelFallbackClient(IReadOnlyList<ILlmClient> clients, Action<string> log = null)
+        public MainModelFallbackClient(IReadOnlyList<ILlmClient> clients, Action<string> log = null, FailureProtection protection = null)
         {
             if (clients == null || clients.Count == 0 || clients.Count > 3 || clients.Any(x => x == null))
                 throw new ArgumentException("主模型路由需包含 1～3 个有效通道。", nameof(clients));
             this.clients = clients;
             this.log = log;
+            this.protection = protection;
         }
 
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken token = default)
@@ -57,7 +59,10 @@ namespace TraceSoul2.Host
                 // Any failed inference advances the route; only caller cancellation stops it.
                 catch (Exception error)
                 {
-                    failures.Add(client.ProviderId + "：" + FailureProtection.SafeReason(error));
+                    var detail = FailureProtection.SafeErrorDetail(error);
+                    failures.Add(client.ProviderId + " / " + client.Model + "：" + FailureProtection.SafeReason(error) +
+                        (string.IsNullOrWhiteSpace(detail) ? "" : "｜" + detail));
+                    protection?.ReportRequestFailure(client.ProviderId, client.Model, error);
                     current++;
                     if (current < clients.Count)
                         log?.Invoke("主模型切换：" + client.ProviderId + " → " + Active.ProviderId + " / " + Active.Model +

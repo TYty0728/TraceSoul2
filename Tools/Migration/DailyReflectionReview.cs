@@ -50,11 +50,33 @@ namespace TraceSoul2.Migrate
         }
 
         private static string ReflectedRuntimePrompt(DailyReviewState state)
-            => ReviewIdentity(state) + "【" + SubjectiveStage(state, UsesJointReview(state) ? 3 : 4, "更新当前状态") + "】读完这段日终回顾，体会我此刻的感受，以及我对自己、对方和我们有什么需要更新的理解。" +
-                "身份卡提供我的出发点，reflection是今天沉淀下来的回想。cards列出有本轮依据、可更新的卡片及其用途。" +
-                "每张需要更新的卡，围绕该卡最核心的认识写出现在成立的理解，意思落定就收住；当天的故事已经留在回顾里。body是该槽位更新后的正文，会替换当前卡片，保持原样的卡省略。" +
+            => ReviewIdentity(state) + "【" + SubjectiveStage(state, UsesJointReview(state) ? 3 : 4, "更新当前状态") + "】读完这段日终回顾，只看今天有没有一处值得改进入身份卡的认识。" +
+                "reflection是今天的回想，runtime承接此刻的念头、情绪和关系感受。当天的碎片、一次心情、临时安排和已经留在回顾里的故事，都不写进卡片。" +
+                "cards里的current_body是这张卡现在的正文，max_chars只是硬上限，不是要写成的字数。" +
+                "只有今天确实改写了其中仍会继续成立的一处时才输出该卡。新的body保留其余仍成立的认识、条件、例外和原来的厚度，只改那一处，不为了变短而重切或删句。" +
+                "没有这种变化就省略该卡。我的人格不在可更新清单里。" +
                 "runtime的narrative写此刻心里停留的念头，mood写当下的情绪质感，relationship_lens写我此刻怎样感受我们之间的关系。各字段自然、简洁，各自表达自己的意思。" +
                 "卡片依据由程序关联，输出slot和body即可；runtime按需给字段，省略或空字符串表示保持原样。" +
-                "返回JSON {\"cards\":[{\"slot\":\"relation\",\"body\":\"我此刻对我们的理解\"}],\"runtime\":{\"narrative\":\"\",\"mood\":\"\",\"relationship_lens\":\"\"}}。" + ReviewOutputContract(state);
+                "返回JSON {\"cards\":[{\"slot\":\"relation\",\"body\":\"仍成立的原文，并改入今天真正变化的那一处\"}],\"runtime\":{\"narrative\":\"\",\"mood\":\"\",\"relationship_lens\":\"\"}}。" + ReviewOutputContract(state);
+
+        private static List<string> CardSources(MigrationContext context, DailyReviewState state,
+            IdentityCardRecord previous, string slot, IEnumerable<string> todayIds)
+        {
+            var ids = new List<string>();
+            if (UsesDailyReflection(state) && context.Store is SqliteMemoryManager store)
+            {
+                var prior = PuzzleViewLogic.Read<Dictionary<string, string>>(previous?.CognitionSourcesJson);
+                if (prior != null && prior.Count > 0)
+                {
+                    var live = store.GetCognitionReviewCandidates(MigrationContext.ConversationId, false, true)
+                        .Where(n => prior.ContainsKey(n.Id) && PuzzleDomains.Live(n.Status) && n.IdentitySlot == slot &&
+                            n.MemoryVisibility != "public").Select(n => n.Id).ToList();
+                    var evidenced = store.GetCognitionEvidence(live).Select(e => e.CognitionId).ToHashSet();
+                    ids.AddRange(live.Where(evidenced.Contains));
+                }
+            }
+            ids.AddRange(todayIds);
+            return ids.Distinct().ToList();
+        }
     }
 }
