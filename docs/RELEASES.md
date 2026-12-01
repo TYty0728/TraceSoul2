@@ -7,7 +7,7 @@
 
 SDK 保持 1.19.0。`--memory-scope`、`--model-test`、`--model-sync`、`--day-overview`、`--turn-maintenance`、真实宿主启动整理和槽位页面检查通过。
 
-发布资产待 CI 确认。
+2026-12-01 发布确认。标签 `v0.1.106` 指向源码 `66d596b`。[发布 CI](https://github.com/TYty0728/TraceSoul2/actions/runs/46635354271)、[Docker 升级](https://github.com/TYty0728/TraceSoul2/actions/runs/46635341727)和[复盘恢复](https://github.com/TYty0728/TraceSoul2/actions/runs/46635341710)均成功。匿名 latest 指向 v0.1.106，三平台完整包、0.1.105 增量包、文件清单及 9 份 SHA-256 公开可访问，摘要与 GitHub 资产 digest 一致，SDK 1.19.0 可用。增量大小为 2,281,875／2,082,944／2,083,009 字节（win-x64／linux-x64／linux-arm64）。见[发布页](https://github.com/TYty0728/TraceSoul2/releases/tag/v0.1.106)。网页端可检查更新；未部署，也未恢复日构建。
 
 ## 0.1.105（2026-12-01）
 
