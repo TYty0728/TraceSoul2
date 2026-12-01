@@ -108,12 +108,13 @@ namespace TraceSoul2.Migrate
                 state = OpenDailyReview(context, day, state, pending);
                 context.BeginReviewBudget(unbounded: state.CognitionEngine == "batch-v1");
                 var sources = ReviewSources(context, state.SourceIds);
-                var llm = context.RequireLlm();
-                await ExtractDailyEvents(context, state, sources, llm);
+                var organizer = context.RequireOrganizer();
+                var judgment = context.RequireLlm();
+                await ExtractDailyEvents(context, state, sources, organizer);
                 if (context.Vectors != null && state.Events.Count > 0)
                     EntryEmbedder.EmbedAll(context.Migration.GetEntriesByIndexIds(state.Events.Select(e => e.IndexId).ToList()),
                         context.Vectors, context.RequireEncoder());
-                await SelectDailyEvents(context, state, llm);
+                await SelectDailyEvents(context, state, judgment);
                 if (string.IsNullOrEmpty(state.CognitionEngine))
                 {
                     state.CognitionEngine = "batch-v1";
@@ -123,15 +124,15 @@ namespace TraceSoul2.Migrate
                 }
                 if (!UsesJointReview(state))
                 {
-                    if (state.CognitionEngine == "jev-v1") await FormJevCognitions(context, state, sources, llm);
-                    else if (UsesEventEvidence(state)) await FormEventCognitions(context, state, sources, llm);
-                    else if (state.CognitionEngine is "legacy" or "batch-v1") await FormSelectedCognitions(context, state, sources, llm);
+                    if (state.CognitionEngine == "jev-v1") await FormJevCognitions(context, state, sources, organizer);
+                    else if (UsesEventEvidence(state)) await FormEventCognitions(context, state, sources, organizer);
+                    else if (state.CognitionEngine is "legacy" or "batch-v1") await FormSelectedCognitions(context, state, sources, organizer);
                     else throw new InvalidOperationException("不支持的认知复盘执行器；保留检查点。");
                 }
-                await UpdateDailyRuntime(context, state, llm);
+                await UpdateDailyRuntime(context, state, judgment);
                 // Public audiences retain their separate evidence/commit boundary.
                 // They never enter private events, selected cognition or runtime prompts.
-                await PublicExperienceLogic.BuildAsync(context.Store, llm, range.DayStartMs(date), range.DayEndMs(date),
+                await PublicExperienceLogic.BuildAsync(context.Store, organizer, range.DayStartMs(date), range.DayEndMs(date),
                     encoderFactory: context.RequireCognitionEncoder, cache: context.Vectors);
                 context.Migration.CommitCoreProgress(() => {
                     ValidateDailySources(context, state);
@@ -637,7 +638,7 @@ namespace TraceSoul2.Migrate
                     cards.Any(c => (c.CognitionSourcesJson ?? "").Contains(n.Id))))).ToList();
             if (UsesDailyReflection(state))
             {
-                await BuildDailyReflection(context, state, evidence, llm);
+                await BuildDailyReflection(context, state, evidence, context.RequireOrganizer());
                 context.Migration.SetReviewStage(SubjectiveStage(state, UsesJointReview(state) ? 3 : 4, "更新当前状态") + "：依据日终回顾");
             }
             var cardPurposes = new Dictionary<string, string> {

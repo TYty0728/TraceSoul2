@@ -56,10 +56,13 @@ namespace TraceSoul2.Plugins
         /// <summary>旧记忆定位入口仍可读此客户端。当前 Agent 不调用它；宿主放的是整理槽客户端。</summary>
         public ILlmClient NerveLlm { get; set; }
 
-        /// <summary>轮后关注、今日事件短句和阅读稿合并。未注入时沿用本轮 Llm。</summary>
+        /// <summary>总结和整理：轮后关注、今日短句、阅读稿、一天速览和游戏摘要。未注入时沿用本轮 Llm。</summary>
         public ILlmClient MaintenanceLlm { get; set; }
 
-        /// <summary>日终复盘、周月晋升和身份重整。未指定槽时由宿主回落到开口并关掉思考。</summary>
+        /// <summary>筛选、排序和最终身份卡。宿主放入与对话相同的主模型，关闭思考并使用复盘温度。</summary>
+        public ILlmClient JudgmentLlm { get; set; }
+
+        /// <summary>与 <see cref="JudgmentLlm"/> 相同。保留给仍读取此字段的调用。</summary>
         public ILlmClient ReviewLlm { get; set; }
 
         /// <summary>

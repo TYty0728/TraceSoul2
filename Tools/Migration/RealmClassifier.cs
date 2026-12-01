@@ -34,7 +34,7 @@ namespace TraceSoul2.Migrate
             var parallelism = int.TryParse(CliArgs.Value(args, "--parallel", "4"), out var parallel)
                 ? Math.Max(1, Math.Min(8, parallel)) : 4;
             var pair = context.RequirePair();
-            context.RequireLlm();
+            context.RequireOrganizer();
 
             var pending = new List<MomentRecord>();
             foreach (var day in EnumerateDays(context, range))
@@ -59,7 +59,7 @@ namespace TraceSoul2.Migrate
                 await gate.WaitAsync();
                 try
                 {
-                    var client = context.CreateLlmClient();
+                    var client = context.CreateOrganizerClient();
                     if (client == null) throw new InvalidOperationException("没有可用的语言模型提供商。");
                     var updated = await ClassifyBatchAsync(context, client, pair, batch);
                     lock (updateLock)

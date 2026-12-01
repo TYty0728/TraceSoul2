@@ -100,7 +100,7 @@ namespace TraceSoul2.Plugins.Builtin
                 if (EnvironmentLogic.IsPublic(context)) throw new InvalidOperationException("身份重整只能从私密主体入口执行。");
                 if (context.Services.Storage is not SqliteMemoryManager store)
                     throw new InvalidOperationException("身份演化需要支持检查点的主体存储。");
-                var llm = ResolveLlm(context) ?? throw new InvalidOperationException("复盘没有可用的语言模型。");
+                var llm = ResolveLlm(context) ?? throw new InvalidOperationException("身份卡没有可用的主模型。");
                 var root = PuzzleViewLogic.Root(context);
                 var day = MemoryDayLogic.ClosedDayKey(DateTimeOffset.Now);
                 var changed = new List<string>(); var pending = new List<string>();
@@ -122,11 +122,7 @@ namespace TraceSoul2.Plugins.Builtin
             private static ILlmClient ResolveLlm(TraceTurnContext context)
             {
                 if (context == null || context.Services == null) return null;
-                if (context.Services.Providers != null)
-                {
-                    var fromSlot = context.Services.Providers.CreateReviewClient();
-                    if (fromSlot != null) return fromSlot;
-                }
+                if (context.Services.JudgmentLlm != null) return context.Services.JudgmentLlm;
                 if (context.Services.ReviewLlm != null) return context.Services.ReviewLlm;
                 return context.Services.Llm;
             }

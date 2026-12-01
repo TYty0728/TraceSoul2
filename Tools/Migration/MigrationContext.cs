@@ -25,13 +25,16 @@ namespace TraceSoul2.Migrate
         public MigrationDb Migration { get; private set; }
         public LlmProviderStore Providers { get; private set; }
         public ILlmClient Llm { get; private set; }
+        /// <summary>总结整理。未注入时沿用 <see cref="Llm"/>，供只替换判断客户端的检查使用。</summary>
+        public ILlmClient Organize { get; private set; }
         public SqliteVectorManager Vectors { get; private set; }
         public ILifeStateStore LifeState { get; private set; }
         public string MigrationProviderId { get; private set; }
         public string MigrationModel { get; private set; }
         public IVectorEncoder CognitionEncoder { get; private set; }
         private OnnxBgeEncoder encoder;
-        private ILlmClient budgetClient;
+        private ReviewBudgetClient budgetClient;
+        private ReviewBudgetClient organizeBudget;
         private DecisionsClient reviewDecisionClient;
         public Func<JsonElement, JsonElement, CancellationToken, Task<JsonElement>> ReviewDecisionOverride { get; set; }
         public bool HasReviewDecision => ReviewDecisionOverride != null ||
@@ -54,8 +57,17 @@ namespace TraceSoul2.Migrate
             DecisionsClient.ValidateAnswers(result, questions);
             return result;
         }
-        public void BeginReviewBudget(bool unbounded = false) => budgetClient = Llm == null ? null : new ReviewBudgetClient(Llm,
-            (calls, stage) => Migration.SetReviewStage(stage + "（本轮逻辑请求 " + calls + "）"), unbounded ? int.MaxValue : 256);
+        public void BeginReviewBudget(bool unbounded = false)
+        {
+            var state = new ReviewBudgetState
+            {
+                Limit = unbounded ? int.MaxValue : 256,
+                Report = (calls, stage) => Migration.SetReviewStage(stage + "（本轮逻辑请求 " + calls + "）")
+            };
+            budgetClient = Llm == null ? null : new ReviewBudgetClient(Llm, state);
+            var organizeInner = Organize ?? Llm;
+            organizeBudget = organizeInner == null ? null : new ReviewBudgetClient(organizeInner, state);
+        }
 
         public IVectorEncoder RequireCognitionEncoder() => CognitionEncoder ?? RequireEncoder();
 
@@ -78,17 +90,18 @@ namespace TraceSoul2.Migrate
             context.Vectors = new SqliteVectorManager(
                 Path.Combine(dataDir, "tracesoul2-vectors.sqlite3"));
             context.Providers = new LlmProviderStore(Path.Combine(dataDir, "llm-providers.json"));
-            // 日构建 / 复盘要短而稳定的结构化 JSON。优先环境变量，其次复盘槽，最后对话开口；一律关思考。
+            // 筛选、排序和最终卡片跟对话主模型。环境变量只替换这一路，不替换整理槽。
             context.MigrationProviderId = Environment.GetEnvironmentVariable("TRACESOUL2_MIGRATION_PROVIDER");
             context.MigrationModel = Environment.GetEnvironmentVariable("TRACESOUL2_MIGRATION_MODEL");
+            context.Organize = context.Providers.CreateOrganizerClient();
             if (!string.IsNullOrWhiteSpace(context.MigrationProviderId))
             {
-                context.Llm = context.Providers.CreateReviewClient(
+                context.Llm = context.Providers.CreateJudgmentClient(
                     context.MigrationProviderId, context.MigrationModel);
             }
             else
             {
-                context.Llm = context.Providers.CreateReviewClient();
+                context.Llm = context.Providers.CreateJudgmentClient();
                 if (context.Llm != null)
                 {
                     context.MigrationProviderId = context.Llm.ProviderId;
@@ -102,8 +115,10 @@ namespace TraceSoul2.Migrate
 
         public ILlmClient CreateLlmClient()
         {
-            return Providers.CreateReviewClient(MigrationProviderId, MigrationModel);
+            return Providers.CreateJudgmentClient(MigrationProviderId, MigrationModel);
         }
+
+        public ILlmClient CreateOrganizerClient() => Providers.CreateOrganizerClient();
 
         /// <summary>BGE 编码器按需加载（模型约 90MB，非向量命令不加载）。</summary>
         public OnnxBgeEncoder RequireEncoder()
@@ -118,11 +133,20 @@ namespace TraceSoul2.Migrate
 
         public ILlmClient RequireLlm()
         {
-            if (Llm == null)
+            if ((budgetClient ?? Llm) == null)
                 throw new InvalidOperationException(
-                    "还没有可用的语言模型提供商或 API Key。请先运行 Host 控制台保存提供商，"
+                    "还没有可用的主模型或 API Key。筛选、排序和身份卡使用当前主模型。请先运行 Host 控制台保存提供商，"
                     + "或直接编辑 " + Path.Combine(DataDirectory, "llm-providers.json") + "。");
             return budgetClient ?? Llm;
+        }
+
+        public ILlmClient RequireOrganizer()
+        {
+            var client = organizeBudget ?? Organize ?? budgetClient ?? Llm;
+            if (client == null)
+                throw new InvalidOperationException(
+                    "还没有可用的整理模型。请在 LLM 页选择整理槽，或先保存主模型。");
+            return client;
         }
 
         public PairIdentity RequirePair()

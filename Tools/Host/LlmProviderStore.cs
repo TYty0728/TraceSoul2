@@ -469,20 +469,22 @@ namespace TraceSoul2.Host
                     throw new ArgumentException("请先保存供应商 API Key。");
                 var review = slot == LlmSlotNames.Review;
                 var maintenance = slot == LlmSlotNames.Maintenance;
-                var config = ToConfig(item, model, review || maintenance || slot == "multimodal" ? false : null);
+                var organize = slot == "organize";
+                var config = ToConfig(item, model, review || maintenance || organize || slot == "multimodal" ? false : null);
                 if (review)
                 {
                     config.Temperature = data.reviewTemperature ?? 0.2f;
                     config.TimeoutSeconds = 600;
                 }
                 if (maintenance) ApplyMaintenanceConfig(config);
+                if (organize) ApplyOrganizerConfig(config);
                 return LlmProviderCatalog.IsGeminiNative(item.type)
                     ? new GeminiClientManager(config, singleAttempt: true)
                     : new DeepSeekClientManager(config, singleAttempt: true);
             }
         }
 
-        private ILlmClient CreateConfiguredClient(string id, string model, bool? thinkingOverride, bool review, bool reviewAttempt = false, bool maintenance = false)
+        private ILlmClient CreateConfiguredClient(string id, string model, bool? thinkingOverride, bool review, bool reviewAttempt = false, bool maintenance = false, bool organize = false)
         {
             lock (gate)
             {
@@ -499,12 +501,14 @@ namespace TraceSoul2.Host
                     config.TimeoutSeconds = 600;
                 }
                 if (maintenance) ApplyMaintenanceConfig(config);
-                // 日终尝试自带外层预算。轮后整理走 CreateMaintenanceClient，不占用复盘温度。
+                if (organize) ApplyOrganizerConfig(config);
+                // 日终长文走整理客户端；筛选、排序和身份卡走判断客户端。二者都计入复盘保护。
+                var protectedReview = review || organize;
                 ILlmClient client = LlmProviderCatalog.IsGeminiNative(item.type)
-                    ? new GeminiClientManager(config, singleAttempt: review, retryTransientFailures: !reviewAttempt)
-                    : new DeepSeekClientManager(config, singleAttempt: review, retryTransientFailures: !reviewAttempt);
+                    ? new GeminiClientManager(config, singleAttempt: protectedReview, retryTransientFailures: !reviewAttempt)
+                    : new DeepSeekClientManager(config, singleAttempt: protectedReview, retryTransientFailures: !reviewAttempt);
                 if (reviewAttempt) client = new ReviewTransportClient(client);
-                return new ProtectedLlmClient(client, Protection, review);
+                return new ProtectedLlmClient(client, Protection, protectedReview);
             }
         }
 
@@ -569,7 +573,7 @@ namespace TraceSoul2.Host
             return new DecisionsClient(item);
         }
 
-        /// <summary>复盘：指定槽则用该模型并关思考；未指定则用主模型关思考，避免推理模型把额度耗在 reasoning。</summary>
+        /// <summary>旧复盘槽工厂。筛选、排序和身份卡已改走 CreateJudgmentClient，不再读这个槽。</summary>
         public float ReviewTemperature { get { lock (gate) return data.reviewTemperature ?? 0.2f; } }
 
         public void SetReviewTemperature(float temperature)
@@ -587,6 +591,49 @@ namespace TraceSoul2.Host
         // 日终尝试自带外层预算。轮后三项整理使用 CreateMaintenanceClient。
         public ILlmClient CreateReviewAttemptClient(string providerOverride = null, string modelOverride = null)
             => CreateReviewClientCore(providerOverride, modelOverride, true);
+
+        /// <summary>筛选、排序和最终卡片。使用当前主模型，关闭思考，套用复盘温度和 600 秒超时。不读旧复盘槽。</summary>
+        public ILlmClient CreateJudgmentClient(string providerOverride = null, string modelOverride = null)
+        {
+            string providerId;
+            string model;
+            lock (gate)
+            {
+                if (!string.IsNullOrWhiteSpace(providerOverride))
+                {
+                    providerId = providerOverride;
+                    model = modelOverride;
+                }
+                else
+                {
+                    providerId = data.currentId;
+                    model = null;
+                }
+            }
+            return CreateConfiguredClient(providerId, model, false, true);
+        }
+
+        /// <summary>日终总结。使用整理槽；留空则用当前主模型。关闭思考，温度 0.1，超时 600 秒，不把短整理的 4096 上限套到全天稿上。</summary>
+        public ILlmClient CreateOrganizerClient()
+        {
+            string providerId;
+            string model;
+            lock (gate)
+            {
+                var refer = data.maintenance;
+                if (refer != null && !string.IsNullOrWhiteSpace(refer.providerId))
+                {
+                    providerId = refer.providerId;
+                    model = string.IsNullOrWhiteSpace(refer.model) ? null : refer.model;
+                }
+                else
+                {
+                    providerId = data.currentId;
+                    model = null;
+                }
+            }
+            return CreateConfiguredClient(providerId, model, false, false, organize: true);
+        }
 
         /// <summary>整理槽。指定则用该模型；留空用当前主模型。关闭思考，温度固定 0.1，不读复盘温度。</summary>
         public ILlmClient CreateMaintenanceClient()
@@ -629,12 +676,45 @@ namespace TraceSoul2.Host
             }
         }
 
+        /// <summary>旧复盘槽若还指着另一个模型，且整理槽为空，则把它迁入整理槽一次，然后清空复盘槽。</summary>
+        public bool AdoptReviewOrganizer()
+        {
+            lock (gate)
+            {
+                if (data.reviewOrganizerImported) return false;
+                data.reviewOrganizerImported = true;
+                var reviewId = data.review?.providerId;
+                if (!string.IsNullOrWhiteSpace(reviewId) &&
+                    string.IsNullOrWhiteSpace(data.maintenance?.providerId))
+                {
+                    var item = Find(reviewId);
+                    if (item != null && LlmProviderCatalog.IsChat(item.type) && !string.IsNullOrWhiteSpace(item.apiKey))
+                        data.maintenance = new LlmSlotRef
+                        {
+                            providerId = item.id,
+                            model = string.IsNullOrWhiteSpace(data.review.model) ? item.model ?? string.Empty : data.review.model
+                        };
+                }
+                data.review = new LlmSlotRef();
+                SaveUnsafe();
+                return true;
+            }
+        }
+
         private static void ApplyMaintenanceConfig(DeepSeekConfigData config)
         {
             config.Temperature = 0.1f;
             config.MaxTokens = 4096;
             config.ThinkingEnabled = false;
             config.ReasoningEffort = string.Empty;
+        }
+
+        private static void ApplyOrganizerConfig(DeepSeekConfigData config)
+        {
+            config.Temperature = 0.1f;
+            config.ThinkingEnabled = false;
+            config.ReasoningEffort = string.Empty;
+            config.TimeoutSeconds = 600;
         }
 
         private ILlmClient CreateReviewClientCore(string providerOverride, string modelOverride, bool reviewAttempt)
@@ -1092,6 +1172,7 @@ namespace TraceSoul2.Host
             public LlmSlotRef jev { get; set; }
             public LlmSlotRef maintenance { get; set; }
             public bool nerveProviderImported { get; set; }
+            public bool reviewOrganizerImported { get; set; }
             public LlmSlotRef review { get; set; }
             public float? reviewTemperature { get; set; }
             public LlmSlotRef multimodal { get; set; }

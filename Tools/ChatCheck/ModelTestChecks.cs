@@ -108,16 +108,34 @@ internal static partial class Program
                     review.RootElement.GetProperty("temperature").GetSingle() == 0.2f,
                     "复盘槽保持自己的模型和复盘温度");
             }
+            await store.CreateJudgmentClient().CompleteJsonAsync(messages);
+            using (var judgment = JsonDocument.Parse(server.Requests[2]))
+                Require(judgment.RootElement.GetProperty("model").GetString() == "chat-model" &&
+                    judgment.RootElement.GetProperty("temperature").GetSingle() == 0.2f,
+                    "筛选、排序和身份卡使用当前主模型与复盘温度，不使用旧复盘槽");
             store.SetSlot(LlmSlotNames.Maintenance, "default", "chore-model");
             await store.CreateMaintenanceClient().CompleteJsonAsync(messages);
-            using (var chosen = JsonDocument.Parse(server.Requests[2]))
+            await store.CreateOrganizerClient().CompleteJsonAsync(messages);
+            using (var chosen = JsonDocument.Parse(server.Requests[3]))
+            using (var organizer = JsonDocument.Parse(server.Requests[4]))
+            {
                 Require(chosen.RootElement.GetProperty("model").GetString() == "chore-model" &&
-                    chosen.RootElement.GetProperty("temperature").GetSingle() == 0.1f,
-                    "整理槽指定模型后不再跟着主模型，温度仍是 0.1");
+                    chosen.RootElement.GetProperty("temperature").GetSingle() == 0.1f &&
+                    chosen.RootElement.GetProperty("max_tokens").GetInt32() == 4096,
+                    "整理槽指定模型后不再跟着主模型，短整理仍限 4096");
+                Require(organizer.RootElement.GetProperty("model").GetString() == "chore-model" &&
+                    organizer.RootElement.GetProperty("temperature").GetSingle() == 0.1f &&
+                    organizer.RootElement.GetProperty("max_tokens").GetInt32() == 8192,
+                    "日终总结使用整理槽，温度 0.1，保留供应商输出上限");
+            }
             var probe = (DeepSeekClientManager)store.CreateTestClient("default", "chore-model", LlmSlotNames.Maintenance);
             Require(!probe.ConfigSnapshot.ThinkingEnabled && probe.ConfigSnapshot.Temperature == 0.1f &&
                 probe.ConfigSnapshot.MaxTokens == 4096 && probe.ConfigSnapshot.TimeoutSeconds != 600,
                 "整理槽测试沿用关思考、0.1 和普通超时");
+            var longForm = (DeepSeekClientManager)store.CreateTestClient("default", "chore-model", "organize");
+            Require(!longForm.ConfigSnapshot.ThinkingEnabled && longForm.ConfigSnapshot.Temperature == 0.1f &&
+                longForm.ConfigSnapshot.MaxTokens == 8192 && longForm.ConfigSnapshot.TimeoutSeconds == 600,
+                "日终总结关闭思考，温度 0.1，超时 600 秒，不套短整理上限");
 
             var imported = new LlmProviderStore(Path.Combine(root, "imported.json"));
             imported.Upsert(new LlmProviderRecord { id = "Kept", model = "small-model", apiKey = "test", baseUrl = server.Url });
@@ -129,8 +147,30 @@ internal static partial class Program
             Require(!imported.AdoptLegacyNerveProvider("kept") &&
                 string.IsNullOrEmpty(imported.Slots()[LlmSlotNames.Maintenance].providerId),
                 "整理槽清空后不再从旧子代理设置写回");
+
+            var moved = new LlmProviderStore(Path.Combine(root, "review-organizer.json"));
+            moved.Upsert(new LlmProviderRecord { id = "Kept", model = "small-model", apiKey = "test", baseUrl = server.Url });
+            moved.SetSlot(LlmSlotNames.Review, "Kept", "night-model");
+            Require(moved.AdoptReviewOrganizer() &&
+                moved.Slots()[LlmSlotNames.Maintenance].providerId == "Kept" &&
+                moved.Slots()[LlmSlotNames.Maintenance].model == "night-model" &&
+                string.IsNullOrEmpty(moved.Slots()[LlmSlotNames.Review].providerId),
+                "整理槽为空时，旧复盘模型迁入整理槽并清空复盘槽");
+            moved.SetSlot(LlmSlotNames.Review, "Kept", "night-model");
+            Require(!moved.AdoptReviewOrganizer() &&
+                string.IsNullOrEmpty(moved.Slots()[LlmSlotNames.Review].providerId) == false &&
+                moved.Slots()[LlmSlotNames.Maintenance].model == "night-model",
+                "已经迁过的复盘槽不再写回整理槽");
+            var kept = new LlmProviderStore(Path.Combine(root, "review-kept.json"));
+            kept.Upsert(new LlmProviderRecord { id = "Kept", model = "small-model", apiKey = "test", baseUrl = server.Url });
+            kept.SetSlot(LlmSlotNames.Maintenance, "Kept", "chore-model");
+            kept.SetSlot(LlmSlotNames.Review, "Kept", "night-model");
+            Require(kept.AdoptReviewOrganizer() &&
+                kept.Slots()[LlmSlotNames.Maintenance].model == "chore-model" &&
+                string.IsNullOrEmpty(kept.Slots()[LlmSlotNames.Review].providerId),
+                "整理槽已有模型时不改它，只清空旧复盘槽");
         }
         finally { Directory.Delete(root, true); }
-        Console.WriteLine("Maintenance slot checks passed: empty fallback, explicit model, review isolation and one-time nerve import.");
+        Console.WriteLine("Maintenance slot checks passed: empty fallback, explicit model, judgment follows chat, long summary and one-time imports.");
     }
 }

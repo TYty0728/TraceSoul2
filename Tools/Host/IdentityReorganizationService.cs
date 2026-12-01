@@ -37,7 +37,7 @@ namespace TraceSoul2.Host
             if (day.Length > 0 && (!DateTime.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
                 string.CompareOrdinal(day, MemoryDayLogic.ClosedDayKey(DateTimeOffset.Now)) > 0))
                 throw new ArgumentException("关联日期必须是已结束的记忆日。");
-            var client = runtime.Providers.CreateReviewClient();
+            var client = runtime.Providers.CreateJudgmentClient();
             if (client == null) throw new InvalidOperationException("请先配置复盘模型。");
             lock (sync)
             {

@@ -119,6 +119,8 @@ namespace TraceSoul2.Host
         public List<string> Blockers { get; set; } = new List<string>();
         public string ProviderId { get; set; }
         public string Model { get; set; }
+        public string OrganizerProviderId { get; set; }
+        public string OrganizerModel { get; set; }
         public float ReviewTemperature { get; set; }
         public bool ProviderOverride { get; set; }
         public bool Busy { get; set; }

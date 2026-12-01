@@ -124,7 +124,8 @@ namespace TraceSoul2.Host
             liveServices = services;
             Providers = new LlmProviderStore(Path.Combine(DataDirectory, "llm-providers.json"));
             services.Providers = Providers;
-            services.ReviewLlm = Providers.CreateReviewClient();
+            services.JudgmentLlm = Providers.CreateJudgmentClient();
+            services.ReviewLlm = services.JudgmentLlm;
             services.MaintenanceLlm = Providers.CreateMaintenanceClient();
             services.ContextPack = new LlmContextAssembler();
             Plugins = new TracePluginManager(Store, services);
@@ -190,6 +191,8 @@ namespace TraceSoul2.Host
                 NerveSettings.Save(nervePath);
                 services.MaintenanceLlm = Providers.CreateMaintenanceClient();
             }
+            if (Providers.AdoptReviewOrganizer())
+                services.MaintenanceLlm = Providers.CreateMaintenanceClient();
             TryWireMemoryEngine(services);
             RebuildOntology();
             if (!AutomaticWorkPaused)
@@ -441,7 +444,8 @@ namespace TraceSoul2.Host
         public void RefreshReviewClient()
         {
             if (liveServices == null) return;
-            liveServices.ReviewLlm = Providers.CreateReviewClient();
+            liveServices.JudgmentLlm = Providers.CreateJudgmentClient();
+            liveServices.ReviewLlm = liveServices.JudgmentLlm;
             liveServices.MaintenanceLlm = Providers.CreateMaintenanceClient();
             liveServices.NerveLlm = Providers.CreateMaintenanceClient();
         }

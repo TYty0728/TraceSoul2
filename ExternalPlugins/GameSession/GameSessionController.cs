@@ -333,7 +333,7 @@ namespace TraceSoul2.ExternalPlugins.GameSession
                 return null;
 
             GameSummaryData summary;
-            var client = services.ReviewLlm ?? services.Llm;
+            var client = services.MaintenanceLlm ?? services.Llm;
             try
             {
                 if (client == null) throw new InvalidOperationException("没有可用的摘要模型。");
@@ -458,7 +458,7 @@ namespace TraceSoul2.ExternalPlugins.GameSession
             var fallback = string.IsNullOrWhiteSpace(summary)
                 ? "这次还没来得及留下具体的游戏进度。"
                 : summary;
-            var client = services.ReviewLlm ?? services.Llm;
+            var client = services.MaintenanceLlm ?? services.Llm;
             if (client != null && experienceEvents.Count > 0)
             {
                 try

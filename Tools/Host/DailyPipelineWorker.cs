@@ -104,14 +104,19 @@ namespace TraceSoul2.Host
             if (!runtime.Store.LoadPairIdentity().IsComplete) plan.Blockers.Add("请先配置两人身份。");
             var provider = Environment.GetEnvironmentVariable("TRACESOUL2_MIGRATION_PROVIDER");
             var model = Environment.GetEnvironmentVariable("TRACESOUL2_MIGRATION_MODEL");
-            var client = runtime.Providers.CreateReviewClient(provider, model);
+            var judgment = runtime.Providers.CreateJudgmentClient(provider, model);
+            var organizer = runtime.Providers.CreateOrganizerClient();
             plan.ReviewTemperature = runtime.Providers.ReviewTemperature;
             plan.ProviderOverride = !string.IsNullOrWhiteSpace(provider);
-            plan.ProviderId = client?.ProviderId ?? provider ?? "";
-            plan.Model = client?.Model ?? model ?? "";
-            if (client == null) plan.Blockers.Add("复盘模型未配置或缺少 API Key。");
-            foreach (var fault in runtime.Providers.Protection.List().Where(x =>
-                         !x.NonBlocking && (x.Key == "daily" || x.Key == "provider:" + plan.ProviderId)))
+            plan.ProviderId = judgment?.ProviderId ?? provider ?? "";
+            plan.Model = judgment?.Model ?? model ?? "";
+            plan.OrganizerProviderId = organizer?.ProviderId ?? "";
+            plan.OrganizerModel = organizer?.Model ?? "";
+            if (judgment == null) plan.Blockers.Add("主模型未配置或缺少 API Key，无法筛选、排序和写身份卡。");
+            if (organizer == null) plan.Blockers.Add("整理模型未配置或缺少 API Key，无法总结当天经历。");
+            foreach (var fault in runtime.Providers.Protection.List().Where(x => !x.NonBlocking &&
+                         (x.Key == "daily" || x.Key == "provider:" + plan.ProviderId ||
+                          x.Key == "provider:" + plan.OrganizerProviderId)))
                 plan.Blockers.Add(fault.Label + "：" + fault.Reason + "；请先处理并在错误保护中恢复。");
             return plan;
         }

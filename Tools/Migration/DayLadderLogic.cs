@@ -65,7 +65,7 @@ namespace TraceSoul2.Migrate
                     "返回JSON {\"items\":[{\"index\":1,\"summary\":\"精简后的原意\"}]}，都合适时返回{\"items\":[]}。"),
                 new("user", TraceJson.ToJson(input))
             };
-            var output = await DeepSeekStructuredOutputLogic.CompleteAsync<LadderReadingOutput>(context.RequireLlm(),
+            var output = await DeepSeekStructuredOutputLogic.CompleteAsync<LadderReadingOutput>(context.RequireOrganizer(),
                 messages, null, "请返回榜单短文。", CancellationToken.None,
                 validationError: x => ReadingError(x, sources.Count));
             var summaries = new Dictionary<int, string>();

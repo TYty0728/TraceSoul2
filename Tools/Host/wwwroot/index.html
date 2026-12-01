@@ -800,7 +800,7 @@
         </div>
         <div class="box">
           <h2>重新形成身份认识</h2>
-          <p class="muted">使用复盘模型归并已有私密认知，再形成当前认识。生成候选会调用 API；候选与旧卡对照后由你写回。固定卡请先解除固定。原始经历与认知保留。</p>
+          <p class="muted">使用当前主模型归并已有私密认知，再形成身份卡。关闭思考，温度用下面的复盘温度。生成候选会调用 API；候选与旧卡对照后由你写回。固定卡请先解除固定。原始经历与认知保留。</p>
           <div class="row">
             <div><label>身份卡</label><select id="identityReorgSlot" onchange="loadIdentityReorganization(true)"><option value="relation">我们的关系</option><option value="self">我是谁</option><option value="other">对你的认识</option><option value="expression_habit">表达习惯</option></select></div>
             <div><label>关联待整理日期（可选）</label><input type="date" id="identityReorgDay" /></div>
@@ -855,7 +855,7 @@
             <div class="muted" style="align-self:flex-end">把未归档的 Moment 构筑成事件并复盘；LLM 调用到 5090 监视台看。</div>
           </div>
           <div id="dailyPreflight" class="muted">点击检查，先查看历史未完成日期和错误。</div>
-          <button onclick="showSection('brain')">修改复盘模型与温度</button>
+          <button onclick="showSection('brain')">修改整理模型与判断温度</button>
           <button id="dailyStart" class="primary" onclick="startDailyPlan()" disabled>检查后执行</button>
           <p class="muted">检查不调用模型；开始后按日期处理，结构或来源错误会停止队列。正文篇幅待整理时保留合格结果和原件，明确显示部分完成；按预算退避补做，达到上限才报告积压；等待前置任务不消耗重试次数。</p>
           <h3>错误保护</h3>
@@ -882,12 +882,11 @@
         <div class="box">
           <h2>默认用途槽</h2>
           <p class="muted">测试使用已保存的供应商配置，发起一次简短请求并显示状态。识图槽测试文字连通性；语音请使用供应商试听。</p>
-          <p class="muted">主模型统一承担思考与表达。「启用模型推理」只调整该模型的推理参数，不切换供应商或模型。<b>整理</b>负责轮后关注与场景、今日事件短句和超长阅读稿；留空则用当前主模型，关闭思考，温度 0.1。<b>复盘</b>负责日终事件、认知、身份卡、周月晋升和手动身份重整（关思考、稳 JSON）；留空则跟主模型但关掉思考。复盘温度只作用于复盘槽。<b>识图多模态</b>专门看她发来的图，看见的结果再交给心智；留空则只知道发了图，不会假装看见。语音、生图器官可跟对应槽，也可在插件齿轮里指定供应商。</p>
+          <p class="muted">主模型负责对话，也负责筛选、排序和最终身份卡。这些判断关闭思考，温度用下面的复盘温度，不跟着聊天温度，也不走主模型备用。<b>整理</b>负责总结和归并：轮后关注与场景、今日事件短句、超长阅读稿、一天速览、日终回顾、榜单短文、公开经历和游戏摘要。留空则用当前主模型，关闭思考，温度 0.1。短整理限制 4096 字；一天的长总结保留供应商自己的输出上限。<b>识图多模态</b>专门看她发来的图，看见的结果再交给心智；留空则只知道发了图，不会假装看见。语音、生图器官可跟对应槽，也可在插件齿轮里指定供应商。</p>
           <div class="slot-grid">
             <div><label>主模型</label><select id="slotChat" onchange="$('slotChatTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotChat', 'chat', this)">测试</button><span id="slotChatTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>JEV（决策）</label><select id="slotJev" onchange="$('slotJevTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotJev', 'jev', this)">测试</button><span id="slotJevTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>整理</label><select id="slotMaintenance" onchange="$('slotMaintenanceTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotMaintenance', 'maintenance', this)">测试</button><span id="slotMaintenanceTestStatus" class="muted" role="status" aria-live="polite"></span></div>
-            <div><label>复盘</label><select id="slotReview" onchange="$('slotReviewTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotReview', 'review', this)">测试</button><span id="slotReviewTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>识图多模态</label><select id="slotMultimodal" onchange="$('slotMultimodalTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotMultimodal', 'multimodal', this)">测试</button><span id="slotMultimodalTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>语音</label><select id="slotSpeech"></select></div>
             <div><label>生图</label><select id="slotImage"></select></div>
@@ -899,7 +898,7 @@
             <div class="nogrow"><label>&nbsp;</label><button onclick="saveReviewSettings()">保存复盘温度</button></div>
           </div>
           <p id="reviewSettingsStatus" class="muted">加载中…</p>
-          <p class="muted">只影响复盘槽和日构建，不改变聊天温度，也不改变整理槽的 0.1。低温度减少输出随机性；模型仍可能返回格式错误。模型有固定参数限制时遵循其协议。已在运行的构建下次启动才采用新设置。失败后请到「记忆 → 错误保护」恢复日构建，再检查并开始。</p>
+          <p class="muted">只影响筛选、排序和最终身份卡，不改变聊天温度，也不改变整理的 0.1。低温度减少输出随机性；模型仍可能返回格式错误。模型有固定参数限制时遵循其协议。已在运行的构建下次启动才采用新设置。失败后请到「记忆 → 错误保护」恢复日构建，再检查并开始。</p>
         </div>
         <div class="box">
           <h2>主模型备用顺序</h2>
@@ -910,7 +909,7 @@
             <div><label>&nbsp;</label><button class="primary" onclick="saveMainFallbacks()">保存备用顺序</button></div>
           </div>
           <p id="mainFallbackStatus" class="muted">加载中…</p>
-          <p class="muted">留空可关闭备用。保存只影响之后的新轮次；整理、复盘、JEV、识图、语音和生图仍用各自设置。已发送的回复和已执行的动作不会因切换而重做。</p>
+          <p class="muted">留空可关闭备用。保存只影响之后的新轮次；整理、筛选与身份卡、JEV、识图、语音和生图不走这组备用。已发送的回复和已执行的动作不会因切换而重做。</p>
         </div>
         <div class="box">
           <div class="prov-add">
@@ -2952,7 +2951,6 @@
     fillSlotSelect($("slotChat"), "chat", slotCache.chat, false);
     fillSlotSelect($("slotJev"), "jev", slotCache.jev, true);
     fillSlotSelect($("slotMaintenance"), "chat", slotCache.maintenance, true);
-    fillSlotSelect($("slotReview"), "chat", slotCache.review, true);
     fillSlotSelect($("slotMultimodal"), "multimodal", slotCache.multimodal, true);
     fillSlotSelect($("slotSpeech"), "speech", slotCache.speech, true);
     fillSlotSelect($("slotImage"), "image", slotCache.image, true);
@@ -3162,7 +3160,6 @@
         chat: parseSlotValue($("slotChat").value),
         jev: parseSlotValue($("slotJev").value),
         maintenance: parseSlotValue($("slotMaintenance").value),
-        review: parseSlotValue($("slotReview").value),
         multimodal: parseSlotValue($("slotMultimodal").value),
         speech: parseSlotValue($("slotSpeech").value),
         image: parseSlotValue($("slotImage").value)
@@ -3609,9 +3606,10 @@
       dailyPlan = plan;
       box.replaceChildren();
       const line = text => { const p = document.createElement("p"); p.textContent = text; box.appendChild(p); };
-      line(`复盘模型：${plan.providerId || "未配置"} / ${plan.model || "未配置"}`);
-      if (plan.reviewTemperature != null) line(`复盘温度：${plan.reviewTemperature}（模型固定参数限制除外）`);
-      if (plan.providerOverride) line("复盘模型由服务器环境变量覆盖；在用途槽修改模型不会替换此覆盖。温度仍使用复盘专用设置。");
+      line(`筛选、排序和身份卡：${plan.providerId || "未配置"} / ${plan.model || "未配置"}`);
+      line(`总结整理：${plan.organizerProviderId || "未配置"} / ${plan.organizerModel || "未配置"}`);
+      if (plan.reviewTemperature != null) line(`判断温度：${plan.reviewTemperature}（只用于筛选、排序和身份卡）`);
+      if (plan.providerOverride) line("筛选、排序和身份卡由服务器环境变量覆盖；整理槽不受影响。温度仍使用判断温度。");
       if (plan.busy) line("日构建队列正在执行；可稍后重新检查进度。");
       for (const item of plan.historicalFailures)
         line(`待处理 ${item.day}｜${item.stage}｜${item.reason}`);

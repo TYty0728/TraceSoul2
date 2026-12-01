@@ -2757,6 +2757,7 @@ internal static partial class Program
                 var services = new TracePluginServices(store,
                     new HierarchicalVectorRouterLogic(new FakeEncoder()))
                 {
+                    MaintenanceLlm = new GameSessionLlm(),
                     ReviewLlm = new GameSessionLlm(),
                     DataDirectory = dir
                 };
