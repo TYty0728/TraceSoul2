@@ -130,9 +130,10 @@ namespace TraceSoul2.Manager
         {
             if (config == null) throw new ArgumentNullException("config");
             var model = ResolveRequestModel(config);
+            var maxTokens = config.OmitOutputTokenLimit ? 0 : config.MaxTokens;
             if (UsesKimiOfficialApi(config))
                 return JsonSerializer.Serialize(
-                    BuildKimiChatRequest(config, model, messages, json, useJsonResponseFormat, promptCacheKey),
+                    BuildKimiChatRequest(config, model, messages, json, useJsonResponseFormat, promptCacheKey, maxTokens),
                     OmitNullJson);
             if (UsesDeepSeekExtensions(config))
             {
@@ -157,7 +158,7 @@ namespace TraceSoul2.Manager
                         reasoning_effort = config.ThinkingEnabled ? config.ReasoningEffort : "none",
                         temperature = temperature,
                         top_p = config.TopP,
-                        max_tokens = config.MaxTokens
+                        max_tokens = maxTokens
                     });
                 }
                 return TraceJson.ToJson(new GlmChatRequestData
@@ -171,7 +172,7 @@ namespace TraceSoul2.Manager
                     reasoning_effort = config.ThinkingEnabled ? config.ReasoningEffort : "none",
                     temperature = temperature,
                     top_p = config.TopP,
-                    max_tokens = config.MaxTokens
+                    max_tokens = maxTokens
                 });
             }
             if (UsesGlmExtensions(model))
@@ -193,14 +194,14 @@ namespace TraceSoul2.Manager
                         : (config.ThinkingEnabled ? config.ReasoningEffort : "none"),
                     temperature = temperature,
                     top_p = config.TopP,
-                    max_tokens = config.MaxTokens
+                    max_tokens = maxTokens
                 }, OmitNullJson);
             }
             if (IsGpt61SolModel(model))
                 return JsonSerializer.Serialize(new {
                     model, messages,
                     response_format = json && useJsonResponseFormat ? new DeepSeekResponseFormatData() : null,
-                    max_completion_tokens = config.MaxTokens > 0 ? config.MaxTokens : (int?)null,
+                    max_completion_tokens = maxTokens > 0 ? maxTokens : (int?)null,
                     reasoning_effort = config.ThinkingEnabled ? NormalizeGpt61SolEffort(config.ReasoningEffort) : "low"
                 }, OmitNullJson);
             return JsonSerializer.Serialize(
@@ -213,7 +214,7 @@ namespace TraceSoul2.Manager
                         : null,
                     temperature = temperature,
                     top_p = config.TopP,
-                    max_tokens = config.MaxTokens
+                    max_tokens = maxTokens
                 },
                 OmitNullJson);
         }
@@ -242,14 +243,15 @@ namespace TraceSoul2.Manager
             List<DeepSeekMessageData> messages,
             bool json,
             bool useJsonResponseFormat,
-            string promptCacheKey)
+            string promptCacheKey,
+            int maxTokens)
         {
             var request = new KimiChatRequestData
             {
                 model = model,
                 messages = messages,
                 response_format = json && useJsonResponseFormat ? new DeepSeekResponseFormatData() : null,
-                max_completion_tokens = config.MaxTokens > 0 ? config.MaxTokens : (int?)null,
+                max_completion_tokens = maxTokens > 0 ? maxTokens : (int?)null,
                 prompt_cache_key = NormalizePromptCacheKey(promptCacheKey)
             };
             if (IsKimiK3Model(model))

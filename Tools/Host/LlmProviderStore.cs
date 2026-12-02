@@ -471,11 +471,7 @@ namespace TraceSoul2.Host
                 var maintenance = slot == LlmSlotNames.Maintenance;
                 var organize = slot == "organize";
                 var config = ToConfig(item, model, review || maintenance || organize || slot == "multimodal" ? false : null);
-                if (review)
-                {
-                    config.Temperature = data.reviewTemperature ?? 0.2f;
-                    config.TimeoutSeconds = 600;
-                }
+                if (review) ApplyReviewConfig(config);
                 if (maintenance) ApplyMaintenanceConfig(config);
                 if (organize) ApplyOrganizerConfig(config);
                 return LlmProviderCatalog.IsGeminiNative(item.type)
@@ -495,11 +491,7 @@ namespace TraceSoul2.Host
                 if (LlmProviderCatalog.IsDecisions(item.type))
                     throw new InvalidOperationException("此供应商使用原生 Decisions 协议，请使用决策客户端。");
                 var config = ToConfig(item, model, thinkingOverride);
-                if (review)
-                {
-                    config.Temperature = data.reviewTemperature ?? 0.2f;
-                    config.TimeoutSeconds = 600;
-                }
+                if (review) ApplyReviewConfig(config);
                 if (maintenance) ApplyMaintenanceConfig(config);
                 if (organize) ApplyOrganizerConfig(config);
                 // 日终长文走整理客户端；筛选、排序和身份卡走判断客户端。二者都计入复盘保护。
@@ -592,7 +584,7 @@ namespace TraceSoul2.Host
         public ILlmClient CreateReviewAttemptClient(string providerOverride = null, string modelOverride = null)
             => CreateReviewClientCore(providerOverride, modelOverride, true);
 
-        /// <summary>筛选、排序和最终卡片。使用当前主模型，关闭思考，套用复盘温度和 600 秒超时。不读旧复盘槽。</summary>
+        /// <summary>筛选、排序和最终卡片。使用当前主模型，关闭思考，套用复盘温度和 600 秒超时，输出上限由供应端决定。</summary>
         public ILlmClient CreateJudgmentClient(string providerOverride = null, string modelOverride = null)
         {
             string providerId;
@@ -613,7 +605,7 @@ namespace TraceSoul2.Host
             return CreateConfiguredClient(providerId, model, false, true);
         }
 
-        /// <summary>日终总结。使用整理槽；留空则用当前主模型。关闭思考，温度 0.1，超时 600 秒，不把短整理的 4096 上限套到全天稿上。</summary>
+        /// <summary>日终总结。使用整理槽；留空则用当前主模型。关闭思考，温度 0.1，超时 600 秒，输出上限由供应端决定。</summary>
         public ILlmClient CreateOrganizerClient()
         {
             string providerId;
@@ -715,6 +707,14 @@ namespace TraceSoul2.Host
             config.ThinkingEnabled = false;
             config.ReasoningEffort = string.Empty;
             config.TimeoutSeconds = 600;
+            config.OmitOutputTokenLimit = true;
+        }
+
+        private void ApplyReviewConfig(DeepSeekConfigData config)
+        {
+            config.Temperature = data.reviewTemperature ?? 0.2f;
+            config.TimeoutSeconds = 600;
+            config.OmitOutputTokenLimit = true;
         }
 
         private ILlmClient CreateReviewClientCore(string providerOverride, string modelOverride, bool reviewAttempt)

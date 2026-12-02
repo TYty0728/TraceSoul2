@@ -39,6 +39,7 @@ internal static partial class Program
                     Require(value.GetProperty("response_format").GetProperty("type").GetString() == "json_object" &&
                         value.GetProperty("temperature").GetSingle() == store.ReviewTemperature,
                         "兼容思考参数保留复盘JSON模式和温度");
+                    Require(!value.TryGetProperty("max_tokens", out _), "GLM复盘省略输出上限");
                 }
                 Require(File.ReadAllText(path) == before && store.Protection.List().Count == 0,
                     "GLM兼容不得修改保存的配置或触发保护");
@@ -71,9 +72,35 @@ internal static partial class Program
                 if (!native)
                 {
                     var config = ((DeepSeekClientManager)store.CreateTestClient("probe", "probe-model", "review")).ConfigSnapshot;
-                    Require(!config.ThinkingEnabled && config.TimeoutSeconds == 600 && config.Temperature == store.ReviewTemperature,
+                    Require(!config.ThinkingEnabled && config.TimeoutSeconds == 600 && config.Temperature == store.ReviewTemperature &&
+                        config.OmitOutputTokenLimit,
                         "复盘测试沿用关思考、复盘温度与超时");
                 }
+                else if (status == 200)
+                {
+                    await store.CreateJudgmentClient().CompleteTextAsync(messages);
+                    using var ordinary = JsonDocument.Parse(server.Requests[0]);
+                    using var judgment = JsonDocument.Parse(server.Requests[1]);
+                    Require(ordinary.RootElement.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32() > 0 &&
+                        !judgment.RootElement.GetProperty("generationConfig").TryGetProperty("maxOutputTokens", out _),
+                        "Gemini原生判断请求省略输出上限，普通请求保留上限");
+                }
+            }
+            foreach (var (model, url, field) in new[]
+            {
+                ("deepseek-flash", "https://api.deepseek.com/v1", "max_tokens"),
+                ("kimi-k3", "https://api.moonshot.cn/v1", "max_completion_tokens"),
+                ("gpt-6.1-sol", "https://example.invalid/v1", "max_completion_tokens")
+            })
+            foreach (var json in new[] { false, true })
+            {
+                var config = new DeepSeekConfigData { Model = model, BaseUrl = url, MaxTokens = 4096 };
+                var messages = new List<DeepSeekMessageData> { new("user", "Reply OK") };
+                using var ordinary = JsonDocument.Parse(DeepSeekClientManager.BuildChatRequestJson(config, messages, 0.2f, json, json));
+                config.OmitOutputTokenLimit = true;
+                using var review = JsonDocument.Parse(DeepSeekClientManager.BuildChatRequestJson(config, messages, 0.2f, json, json));
+                Require(ordinary.RootElement.GetProperty(field).GetInt32() == 4096 &&
+                    !review.RootElement.TryGetProperty(field, out _), model + " 按调用配置发送或省略输出上限");
             }
         }
         finally { Directory.Delete(root, true); }
@@ -111,8 +138,9 @@ internal static partial class Program
             await store.CreateJudgmentClient().CompleteJsonAsync(messages);
             using (var judgment = JsonDocument.Parse(server.Requests[2]))
                 Require(judgment.RootElement.GetProperty("model").GetString() == "chat-model" &&
-                    judgment.RootElement.GetProperty("temperature").GetSingle() == 0.2f,
-                    "筛选、排序和身份卡使用当前主模型与复盘温度，不使用旧复盘槽");
+                    judgment.RootElement.GetProperty("temperature").GetSingle() == 0.2f &&
+                    !judgment.RootElement.TryGetProperty("max_tokens", out _),
+                    "筛选、排序和身份卡使用当前主模型与复盘温度，省略输出上限");
             store.SetSlot(LlmSlotNames.Maintenance, "default", "chore-model");
             await store.CreateMaintenanceClient().CompleteJsonAsync(messages);
             await store.CreateOrganizerClient().CompleteJsonAsync(messages);
@@ -125,17 +153,20 @@ internal static partial class Program
                     "整理槽指定模型后不再跟着主模型，短整理仍限 4096");
                 Require(organizer.RootElement.GetProperty("model").GetString() == "chore-model" &&
                     organizer.RootElement.GetProperty("temperature").GetSingle() == 0.1f &&
-                    organizer.RootElement.GetProperty("max_tokens").GetInt32() == 8192,
-                    "日终总结使用整理槽，温度 0.1，保留供应商输出上限");
+                    !organizer.RootElement.TryGetProperty("max_tokens", out _),
+                    "日终总结使用整理槽，温度 0.1，省略输出上限");
             }
+            await store.CreateCurrentClient().CompleteJsonAsync(messages);
+            using (var chat = JsonDocument.Parse(server.Requests[5]))
+                Require(chat.RootElement.GetProperty("max_tokens").GetInt32() == 8192, "聊天继续使用已配置的输出上限");
             var probe = (DeepSeekClientManager)store.CreateTestClient("default", "chore-model", LlmSlotNames.Maintenance);
             Require(!probe.ConfigSnapshot.ThinkingEnabled && probe.ConfigSnapshot.Temperature == 0.1f &&
                 probe.ConfigSnapshot.MaxTokens == 4096 && probe.ConfigSnapshot.TimeoutSeconds != 600,
                 "整理槽测试沿用关思考、0.1 和普通超时");
             var longForm = (DeepSeekClientManager)store.CreateTestClient("default", "chore-model", "organize");
             Require(!longForm.ConfigSnapshot.ThinkingEnabled && longForm.ConfigSnapshot.Temperature == 0.1f &&
-                longForm.ConfigSnapshot.MaxTokens == 8192 && longForm.ConfigSnapshot.TimeoutSeconds == 600,
-                "日终总结关闭思考，温度 0.1，超时 600 秒，不套短整理上限");
+                longForm.ConfigSnapshot.OmitOutputTokenLimit && longForm.ConfigSnapshot.TimeoutSeconds == 600,
+                "日终总结关闭思考，温度 0.1，超时 600 秒，省略输出上限");
 
             var imported = new LlmProviderStore(Path.Combine(root, "imported.json"));
             imported.Upsert(new LlmProviderRecord { id = "Kept", model = "small-model", apiKey = "test", baseUrl = server.Url });

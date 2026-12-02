@@ -277,9 +277,9 @@ namespace TraceSoul2.Host
             var generation = new Dictionary<string, object>
             {
                 { "temperature", temperature },
-                { "topP", config.TopP },
-                { "maxOutputTokens", config.MaxTokens }
+                { "topP", config.TopP }
             };
+            if (!config.OmitOutputTokenLimit) generation["maxOutputTokens"] = config.MaxTokens;
             if (json) generation["responseMimeType"] = "application/json";
             if (config.ThinkingEnabled)
                 generation["thinkingConfig"] = new { thinkingBudget = 1024 };

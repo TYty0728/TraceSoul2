@@ -394,6 +394,7 @@ namespace TraceSoul2.Data
         public string reasoning_effort;
         public float temperature;
         public float top_p;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int max_tokens;
     }
 
@@ -409,6 +410,7 @@ namespace TraceSoul2.Data
         public DeepSeekResponseFormatData response_format;
         public float temperature;
         public float top_p;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int max_tokens;
     }
 
@@ -441,6 +443,7 @@ namespace TraceSoul2.Data
         public string reasoning_effort;
         public float temperature;
         public float top_p;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public int max_tokens;
     }
 
@@ -525,6 +528,7 @@ namespace TraceSoul2.Data
         public float Temperature { get; set; } = 0.3f;
         public float TopP { get; set; } = 1f;
         public int MaxTokens { get; set; } = 8192;
+        public bool OmitOutputTokenLimit { get; set; }
         public int TimeoutSeconds { get; set; } = 120;
         public bool ThinkingEnabled { get; set; }
         public string ReasoningEffort { get; set; } = "high";
