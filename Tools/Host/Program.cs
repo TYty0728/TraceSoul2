@@ -549,12 +549,13 @@ app.MapGet("/moments/catalog", (SoulRuntime runtime) => Results.Json(new
         .Select(platform => new { id = platform, label = MomentTypes.PlatformLabel(platform) })
 }));
 
-app.MapGet("/moments", (SoulRuntime runtime, int? take, string source, string type, string platform) =>
+app.MapGet("/moments", (SoulRuntime runtime, int? take, string source, string type, string platform, bool? includeRecollections) =>
 {
     var pair = runtime.Store.LoadPairIdentity();
     var scope = source == "wxxz" ? runtime.Wxxz.ContextConversationId : runtime.ConversationId;
     var rows = source == "all" ? runtime.Store.GetMomentFeed(Math.Clamp(take ?? 40, 1, 100), type, platform)
         : runtime.Store.GetRecentMoments(scope ?? "wxxz:not-connected", Math.Clamp(take ?? 40, 1, 100));
+    var recollections = includeRecollections == true ? runtime.MomentRecollections(rows.Select(x => x.Id)) : null;
     return Results.Json(rows.Select(x => new
     {
         x.Id,
@@ -566,9 +567,14 @@ app.MapGet("/moments", (SoulRuntime runtime, int? take, string source, string ty
         x.ParentMomentId,
         x.Content,
         x.SourcePluginId,
-        x.CreatedUnixMs
+        x.CreatedUnixMs,
+        hasRecollections = recollections?.ContainsKey(x.Id) == true
     }));
 });
+
+app.MapGet("/moments/{id}/recollections", (SoulRuntime runtime, string id) =>
+    Results.Json(runtime.MomentRecollections(new[] { id }).TryGetValue(id, out var recollections)
+        ? recollections.ToArray() : Array.Empty<string>()));
 
 app.MapGet("/operational-events", (SoulRuntime runtime, int? take) =>
     Results.Json(runtime.Store.GetRecentOperationalEvents(

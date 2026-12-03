@@ -1129,6 +1129,20 @@ namespace TraceSoul2.Host
             router.Build(ontology);
         }
 
+        public Dictionary<string, List<string>> MomentRecollections(IEnumerable<string> momentIds)
+        {
+            var recollections = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var turns in Store.GetTurnReviewsByTriggerMoments(momentIds).GroupBy(x => x.TriggerMomentId))
+            {
+                var snapshot = PuzzleViewLogic.Read<TurnPayloadSnapshotData>(turns.First().PayloadJson);
+                var payloads = snapshot?.results?.Where(x => x != null && AgentPromptContextLogic.IsRecollection(x.capability_id, x.status))
+                    .Select(x => AgentPromptContextLogic.ResultPayload(x.capability_id, x.status, x.payload))
+                    .Where(x => x.Length > 0).ToList();
+                if (payloads?.Count > 0) recollections.Add(turns.Key, payloads);
+            }
+            return recollections;
+        }
+
         public object LastTurnPayload()
         {
             var turn = LastTurn;

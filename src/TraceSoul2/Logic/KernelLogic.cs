@@ -1581,7 +1581,9 @@ namespace TraceSoul2.Logic
                     capability_id = result.CapabilityId ?? string.Empty,
                     status = result.Status ?? string.Empty,
                     summary = Limit(result.Summary, 300),
-                    payload = Limit(result.Payload, 6000)
+                    payload = AgentPromptContextLogic.IsRecollection(result.CapabilityId, result.Status)
+                        ? AgentPromptContextLogic.ResultPayload(result.CapabilityId, result.Status, result.Payload)
+                        : Limit(result.Payload, 6000)
                 });
             }
             return TraceJson.ToJson(snapshot);

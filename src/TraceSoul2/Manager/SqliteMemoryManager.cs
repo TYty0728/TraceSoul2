@@ -206,6 +206,19 @@ namespace TraceSoul2.Manager
         }
 
         [MethodImpl(MethodImplOptions.Synchronized)]
+        public List<TurnReviewRecord> GetTurnReviewsByTriggerMoments(IEnumerable<string> momentIds)
+        {
+            var ids = momentIds.Distinct(StringComparer.Ordinal).Cast<object>().ToArray();
+            if (ids.Length == 0) return new List<TurnReviewRecord>();
+            var placeholders = string.Join(",", ids.Select(_ => "?"));
+            return connection.Query<TurnReviewRecord>(
+                "SELECT r.TriggerMomentId, r.PayloadJson FROM turn_reviews r " +
+                "JOIN moments m ON m.Id=r.TriggerMomentId AND m.ConversationId=r.ConversationId " +
+                $"WHERE r.TriggerMomentId IN ({placeholders}) AND IFNULL(m.MemoryStatus,'')!='operational' " +
+                "ORDER BY r.CreatedUnixMs DESC, r.Id DESC", ids);
+        }
+
+        [MethodImpl(MethodImplOptions.Synchronized)]
         public void SeedLifeTags(IEnumerable<VectorIndexNode> ontology)
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

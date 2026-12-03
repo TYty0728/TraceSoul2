@@ -587,6 +587,9 @@
     .moment-meta { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-bottom:6px; color:var(--muted); font-size:12px; white-space:normal; }
     .moment-badge { display:inline-block; border:1px solid var(--border); border-radius:20px; padding:2px 9px; background:var(--surface, #f5f7fa); }
     .moment-body { white-space:pre-wrap; overflow-wrap:anywhere; }
+    .moment-recollections { margin-top:8px; padding-top:6px; border-top:1px solid var(--border); white-space:normal; }
+    .moment-recollections > summary { width:fit-content; color:var(--accent); cursor:pointer; }
+    .moment-recollection { margin-top:8px; padding:4px 0 4px 10px; border-left:2px solid var(--border); }
     .moment-time { margin-left:auto; font-size:11px; }
     .conversation-call { padding:12px 15px; margin:14px 0; border:1px solid var(--border); border-radius:12px; }
     .device-detail { border-top:1px solid var(--border); margin-top:14px; padding-top:12px; }
@@ -2084,7 +2087,7 @@
     renderTurn(turn);
   }
   async function refreshTranscript() {
-    const moments = await api('/moments?take=100&source=all&type=' + encodeURIComponent($('momentTypeFilter').value || '') +
+    const moments = await api('/moments?take=100&source=all&includeRecollections=true&type=' + encodeURIComponent($('momentTypeFilter').value || '') +
       '&platform=' + encodeURIComponent($('momentPlatformFilter').value || ''));
     const box = $("transcript");
     box.innerHTML = "";
@@ -2100,9 +2103,44 @@
         '<span class="moment-badge">' + esc(m.platformLabel || m.sourcePlatform || '未记录平台') + '</span>' +
         (m.parentMomentId && m.type !== 'expression' ? '<span>关联观察</span>' : '') + '<time class="moment-time">' + esc(time) + '</time></div>' +
         '<div class="moment-body">' + esc(m.content || '') + '</div>';
+      if (m.hasRecollections) div.append(momentRecollections(m.id));
       box.append(div);
     }
     box.scrollTop = box.scrollHeight;
+  }
+  function recollectionBody(text) {
+    const heading = '【我想起】';
+    return text.startsWith(heading) ? text.slice(heading.length).trimStart() : text;
+  }
+  function momentRecollections(id) {
+    const details = document.createElement('details');
+    details.className = 'moment-recollections';
+    const summary = document.createElement('summary');
+    summary.textContent = '我想起';
+    const content = document.createElement('div');
+    details.append(summary, content);
+    let loading = false, loaded = false;
+    details.addEventListener('toggle', async () => {
+      if (!details.open || loading || loaded) return;
+      loading = true;
+      content.textContent = '正在读取回忆…';
+      try {
+        const recollections = await api('/moments/' + encodeURIComponent(id) + '/recollections');
+        content.textContent = recollections.length ? '' : '这条消息的召回记录已不可用。';
+        for (const text of recollections) {
+          const item = document.createElement('div');
+          item.className = 'moment-recollection moment-body';
+          item.textContent = recollectionBody(text);
+          content.append(item);
+        }
+        loaded = true;
+      } catch (error) {
+        content.textContent = '读取回忆失败，收起后可重新展开。';
+      } finally {
+        loading = false;
+      }
+    });
+    return details;
   }
   async function retractLastUtterance() {
     const button = $("retractUtteranceBtn");
@@ -2685,9 +2723,13 @@
     addTurnSection(box, "决策", head + (turn.decisionSummary ? "\n" + turn.decisionSummary : ""));
     if (turn.reply) addTurnSection(box, "表达", turn.reply);
     for (const r of results) {
-      addTurnSection(box, (r.capabilityId || r.CapabilityId || "?") + " · " + (r.status || r.Status || ""),
-        (r.summary || r.Summary || "") + ((r.payload || r.Payload) ? "\n\n" + (r.payload || r.Payload) : ""),
-        (r.capabilityId || r.CapabilityId) === "memory.activate" ? "memory" : "");
+      const capability = r.capabilityId || r.CapabilityId || "?";
+      const status = r.status || r.Status || "";
+      const payload = r.payload || r.Payload || "";
+      const recalled = capability === "memory.recall" && status === "success" && payload.trim();
+      addTurnSection(box, recalled ? "我想起" : capability + " · " + status,
+        (r.summary || r.Summary || "") + (payload ? "\n\n" + (recalled ? recollectionBody(payload) : payload) : ""),
+        recalled || capability === "memory.activate" ? "memory" : "");
     }
     if (facets.length)
       addTurnSection(box, "状态更新", facets.map(f => (f.summary || f.facet_id || "") + (f.changed ? "（已更新）" : "（保持）")).join("\n"));

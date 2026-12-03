@@ -12,6 +12,7 @@ namespace TraceSoul2.Logic
     /// <summary>面向当前决策的提示视图；不直接转储运行账本或插件描述对象。</summary>
     public static class AgentPromptContextLogic
     {
+        private const string RecollectionHeading = "【我想起】";
         private static readonly JsonSerializerOptions Json = new()
         {
             IncludeFields = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -121,23 +122,29 @@ namespace TraceSoul2.Logic
             body_id = Empty(call.body_id), group_id = Empty(call.group_id),
             arguments = call.arguments?.Count > 0 ? call.arguments : null,
             status = result.Status, summary = Empty(result.Summary),
-            payload = Empty(Limit(ForPrompt(call, result), 12000)), execution_id = Empty(result.ExecutionId)
+            payload = Empty(ResultPayload(call.capability_id, result.Status, result.Payload)), execution_id = Empty(result.ExecutionId)
         };
 
         /// <summary>
         /// 只有他这次明确调用 memory.recall 并且确实读到材料时，才按看见画面的方式写回。
         /// 没找到、失败，以及平时自动带上的背景，都保持原样。
         /// </summary>
-        public static string ForPrompt(BrainCapabilityCallData call, TraceCapabilityResultData result)
+        public static bool IsRecollection(string capabilityId, string status) =>
+            capabilityId == "memory.recall" && status == "success";
+
+        public static string ResultPayload(string capabilityId, string status, string payload) =>
+            Limit(ForPrompt(capabilityId, status, payload), 12000);
+
+        public static string ForPrompt(BrainCapabilityCallData call, TraceCapabilityResultData result) =>
+            ForPrompt(call?.capability_id, result?.Status, result?.Payload);
+
+        private static string ForPrompt(string capabilityId, string status, string payload)
         {
-            var payload = result?.Payload ?? string.Empty;
-            if (call == null || result == null ||
-                !string.Equals(call.capability_id, "memory.recall", StringComparison.Ordinal) ||
-                !string.Equals(result.Status, "success", StringComparison.Ordinal))
-                return payload;
+            payload ??= string.Empty;
+            if (!IsRecollection(capabilityId, status)) return payload;
             var text = payload.Replace("\r\n", "\n").Trim();
-            if (text.Length == 0 || text.StartsWith("【我想起】", StringComparison.Ordinal)) return text;
-            return "【我想起】\n" + text;
+            if (text.Length == 0 || text.StartsWith(RecollectionHeading, StringComparison.Ordinal)) return text;
+            return RecollectionHeading + "\n" + text;
         }
 
         public static string Results(IEnumerable<object> history) =>

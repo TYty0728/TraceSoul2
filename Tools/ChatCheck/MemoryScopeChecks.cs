@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TraceSoul2.Data;
@@ -131,6 +132,15 @@ internal static partial class Program
             llm.Requests[1].Contains("【我想起】\\n") && llm.Requests[1].Contains("洗头零点标记") &&
             !llm.Requests[0].Contains("【我想起】\\n"),
             "实际Kernel没有先全库语义检索；只有明确查到的回忆才像看见画面一样以【我想起】注入");
+        var triggerMessage = store.GetMomentFeed(20).Single(x => x.Content == "昨天我洗头了吗");
+        var review = store.GetTurnReviewsByTriggerMoments(new[] { "missing-moment", triggerMessage.Id }).Single();
+        var snapshot = TraceJson.FromJson<TurnPayloadSnapshotData>(review.PayloadJson);
+        using var promptResult = JsonDocument.Parse(llm.Requests[1].Split('\n').Single(line =>
+            line.StartsWith('{') && line.Contains("\"capability_id\":\"memory.recall\"")));
+        Require(review.TriggerMomentId == triggerMessage.Id &&
+            snapshot.results.Single(x => x.capability_id == "memory.recall").payload ==
+            promptResult.RootElement.GetProperty("payload").GetString(),
+            "按触发消息回看的召回正文与实际提示中的召回材料一致");
         var recalled = AgentPromptContextLogic.ForPrompt(
             ScopeCall(("query","洗头")), new TraceCapabilityResultData { Status = "success", Payload = "洗头零点标记" });
         var missed = AgentPromptContextLogic.ForPrompt(
