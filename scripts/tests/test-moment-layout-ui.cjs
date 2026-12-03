@@ -36,7 +36,12 @@ vm.runInContext(html.slice(html.indexOf('  async function loadChat()'),html.inde
   assert.match(node('momentPlatformFilter').innerHTML,/小智开发板/);
   node('momentTypeFilter').value='hearing'; node('momentPlatformFilter').value='wxxz';
   await sandbox.refreshTranscript();
-  assert.match(reads.at(-1),/source=all&type=hearing&platform=wxxz/);
+  const { pathname, searchParams } = new URL(reads.at(-1), 'http://localhost');
+  assert.equal(pathname, '/moments');
+  assert.equal(searchParams.get('source'), 'all');
+  assert.equal(searchParams.get('type'), 'hearing');
+  assert.equal(searchParams.get('platform'), 'wxxz');
+  assert.equal(searchParams.get('includeRecollections'), 'true');
   const row=node('transcript').children.at(-1).innerHTML;
   assert.match(row,/我听见/);assert.match(row,/小智开发板/);assert.match(row,/&lt;原始语音&gt;/);
   assert.doesNotMatch(row,/<原始语音>/,'原文不能作为HTML执行');
