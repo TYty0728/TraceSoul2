@@ -7,6 +7,8 @@
 
 SDK 保持 1.19.0。Host 构建、记忆范围、经历语义、Prompt 布局以及隔离 Host 和 Edge 页面检查通过。
 
+2026-12-03 发布确认。`v0.1.111` 指向 `414167a`。[发布 CI](https://github.com/TYty0728/TraceSoul2/actions/runs/47055125257)、[Docker 升级](https://github.com/TYty0728/TraceSoul2/actions/runs/47055124993)和[复盘恢复](https://github.com/TYty0728/TraceSoul2/actions/runs/47055124984)均通过。匿名 latest 指向本版，三平台完整包、0.1.109 增量包、文件清单及 9 份 SHA-256 公开可访问，摘要与 GitHub 资产 digest 一致。SDK 1.19.0 可下载，WebUI 可检查更新。服务器待更新。见[发布页](https://github.com/TYty0728/TraceSoul2/releases/tag/v0.1.111)。
+
 ## 0.1.110（2026-12-03）
 
 已生成源码标签。发布 CI 停在对话页回归的 URL 参数顺序断言，未生成安装包；功能随 0.1.111 发布。
