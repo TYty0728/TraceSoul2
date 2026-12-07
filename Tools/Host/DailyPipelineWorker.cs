@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -6,12 +7,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using TraceSoul2.Logic;
+using TraceSoul2.Util;
 
 namespace TraceSoul2.Host
 {
     /// <summary>先检查历史，再按旧日到目标日执行；整批互斥，首错停止。</summary>
     public sealed class DailyPipelineWorker : BackgroundService
     {
+        private const string PeriodReviewKey = "period-review";
         private readonly SoulRuntime runtime;
         private readonly string migrateDll;
         private readonly ReviewMaintenanceGate buildGate;
@@ -84,11 +87,16 @@ namespace TraceSoul2.Host
             DailyBuildPlan plan;
             try
             {
+                var states = DailyBuildHistory.ReadStates(HistoryPath);
                 plan = DailyBuildPreflight.Plan(target, closed,
                     runtime.Store.GetUnbuiltMemoryDayKeysBefore(MemoryDayLogic.CurrentStart(now).ToUnixTimeMilliseconds()),
-                    DailyBuildHistory.ReadStates(HistoryPath), DailyBuildHistory.ReadAttempts(HistoryPath, target),
+                    states, DailyBuildHistory.ReadAttempts(HistoryPath, target),
                     runtime.Store.GetUnbuiltPublicMemoryDayKeysBefore(MemoryDayLogic.CurrentStart(now).ToUnixTimeMilliseconds()),
                     includePendingReviews);
+                if (includePendingReviews && plan.Days.Count == 0 && plan.Blockers.Count == 0 &&
+                    states.Any(x => x.DayKey == target && x.Status == "done") &&
+                    !states.Any(x => string.CompareOrdinal(x.DayKey, target) <= 0 && x.Status != "done"))
+                    plan.PeriodReviewPending = HasPendingPeriods(target, states.Where(x => x.Status == "done").Select(x => x.DayKey));
 
             }
             catch (Exception)
@@ -113,12 +121,30 @@ namespace TraceSoul2.Host
             plan.OrganizerProviderId = organizer?.ProviderId ?? "";
             plan.OrganizerModel = organizer?.Model ?? "";
             if (judgment == null) plan.Blockers.Add("主模型未配置或缺少 API Key，无法筛选、排序和写身份卡。");
-            if (organizer == null) plan.Blockers.Add("整理模型未配置或缺少 API Key，无法总结当天经历。");
+            if (organizer == null && !plan.PeriodReviewPending)
+                plan.Blockers.Add("整理模型未配置或缺少 API Key，无法总结当天经历。");
             foreach (var fault in runtime.Providers.Protection.List().Where(x => !x.NonBlocking &&
                          (x.Key == "daily" || x.Key == "provider:" + plan.ProviderId ||
-                          x.Key == "provider:" + plan.OrganizerProviderId)))
+                          (!plan.PeriodReviewPending && x.Key == "provider:" + plan.OrganizerProviderId))))
                 plan.Blockers.Add(fault.Label + "：" + fault.Reason + "；请先处理并在错误保护中恢复。");
+            if (plan.PeriodReviewPending && !plan.Busy && runtime.Providers.Protection.IsPaused(PeriodReviewKey))
+                plan.Blockers.Add("周、月复盘暂停；请先处理并在错误保护中恢复。");
             return plan;
+        }
+
+        private bool HasPendingPeriods(string target, IEnumerable<string> doneDays)
+        {
+            var through = PeriodReviewSchedule.ParseDay(target);
+            var periods = runtime.Store.GetAllLadderItems().ToLookup(item => item.Tier, item => item.PeriodKey);
+            string Latest(string tier)
+            {
+                var json = runtime.Store.LoadPluginDocument(PeriodReviewSchedule.CursorOwner, tier);
+                var saved = string.IsNullOrEmpty(json) ? "" : TraceJson.FromJson<string>(json);
+                return PeriodReviewSchedule.Latest(saved, periods[tier]);
+            }
+
+            return PeriodReviewSchedule.DueWeeks(through, doneDays.Concat(periods["day"]), Latest("week")).Any() ||
+                PeriodReviewSchedule.DueMonths(through, periods["week"], Latest("month")).Any();
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -168,32 +194,44 @@ namespace TraceSoul2.Host
             }
         }
 
-        public DailyBuildPlan Trigger(string dayKey)
+        public DailyBuildPlan Trigger(string dayKey, bool periodOnly = false)
         {
             if (!buildGate.TryWork()) throw new InvalidOperationException("已有日构建队列正在执行，请勿重复启动。");
             DailyBuildPlan plan;
             try
             {
                 plan = Inspect(dayKey, false);
+                if (periodOnly && !plan.PeriodReviewPending)
+                    throw new InvalidOperationException("周、月复盘计划已变化，请重新检查。");
                 RequireReady(plan);
             }
             catch { buildGate.EndWork(); throw; }
-            manualRun = RunReservedPlanAsync(plan.Day, lifetime.Token);
+            manualRun = RunReservedPlanAsync(plan.Day, lifetime.Token, periodOnly: plan.PeriodReviewPending);
             return plan;
         }
 
         private static void RequireReady(DailyBuildPlan plan)
         {
             if (plan.Blockers.Count > 0) throw new InvalidOperationException(string.Join("；", plan.Blockers));
-            if (plan.Days.Count == 0) throw new InvalidOperationException("目标日期及之前的日构建已完成，无需重复执行。");
+            if (plan.Days.Count == 0 && !plan.PeriodReviewPending)
+                throw new InvalidOperationException("目标日期及之前没有待续做的日构建或周、月复盘。");
         }
 
-        private async Task RunReservedPlanAsync(string target, CancellationToken token, bool includePendingReviews = true)
+        private async Task RunReservedPlanAsync(string target, CancellationToken token, bool includePendingReviews = true,
+            bool periodOnly = false)
         {
             try
             {
                 // 服务端在真正启动前再检查一次，前端页面不能绕过旧日和暂停检查。
                 var plan = Inspect(target, false, includePendingReviews);
+                if (periodOnly)
+                {
+                    if (plan.PeriodReviewPending && plan.Ready && !buildGate.MaintenanceRequested)
+                        await RunPeriodReviewsAsync(target, token);
+                    else
+                        runtime.Emit("周、月复盘计划已变化，请重新检查。");
+                    return;
+                }
                 RequireReady(plan);
                 runtime.Emit("日构建检查通过，执行顺序：" + string.Join(" → ", plan.Days));
                 var succeeded = true;
@@ -215,8 +253,9 @@ namespace TraceSoul2.Host
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception error)
             {
-                runtime.Providers.Protection.Pause("daily", "日构建队列", error);
-                runtime.Emit("日构建队列已暂停：" + FailureProtection.SafeReason(error));
+                var label = periodOnly ? "周、月复盘" : "日构建队列";
+                runtime.Providers.Protection.Pause(periodOnly ? PeriodReviewKey : "daily", label, error);
+                runtime.Emit(label + "已暂停：" + FailureProtection.SafeReason(error));
             }
             finally { buildGate.EndWork(); }
         }
@@ -230,19 +269,20 @@ namespace TraceSoul2.Host
 
         private async Task RunPeriodReviewsAsync(string through, CancellationToken token)
         {
-            const string key = "period-review";
             var protection = runtime.Providers.Protection;
-            if (protection.IsPaused(key)) return;
-            protection.BeginAttempt(key, "周、月复盘");
+            if (protection.IsPaused(PeriodReviewKey)) return;
+            protection.BeginAttempt(PeriodReviewKey, "周、月复盘");
             try
             {
+                runtime.Emit("开始检查并续做周、月复盘。");
                 if (await RunMigrationAsync("promote-due", "--through", through, token) != 0)
                     throw new InvalidOperationException("周、月复盘子进程未完成，已保存的周期将在续跑时跳过。");
-                protection.CompleteAttempt(key);
+                protection.CompleteAttempt(PeriodReviewKey);
+                runtime.Emit("截至 " + through + " 的周、月复盘已完成。");
             }
             catch (Exception error)
             {
-                protection.FailAttempt(key, error);
+                protection.FailAttempt(PeriodReviewKey, error);
                 runtime.Emit("周、月复盘已暂停：" + FailureProtection.SafeReason(error));
                 token.ThrowIfCancellationRequested();
             }

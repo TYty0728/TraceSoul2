@@ -235,6 +235,13 @@ internal static partial class Program
             Require(primary.Calls == 1 && secondary.Calls == 1 && tertiary.Calls == 1 &&
                 store.Protection.List().Count == (exhausted ? 1 : 0),
                 "审核拒绝每级一次，成功不报故障，全部失败统一报告且不重开请求");
+            using var primaryRequest = JsonDocument.Parse(primary.Requests.Single());
+            using var secondaryRequest = JsonDocument.Parse(secondary.Requests.Single());
+            using var tertiaryRequest = JsonDocument.Parse(tertiary.Requests.Single());
+            Require(!primaryRequest.RootElement.TryGetProperty("max_tokens", out _) &&
+                !secondaryRequest.RootElement.GetProperty("generationConfig").TryGetProperty("maxOutputTokens", out _) &&
+                !tertiaryRequest.RootElement.TryGetProperty("max_tokens", out _),
+                "聊天主模型与两级备用均使用各自上游的输出上限");
         }
         foreach (var firstStatus in new[] { 500, 429, 400, 401, 402, 403, 404, 408, 422, 200 })
         {

@@ -589,6 +589,8 @@
     .moment-body { white-space:pre-wrap; overflow-wrap:anywhere; }
     .moment-recollections { margin-top:8px; padding-top:6px; border-top:1px solid var(--border); white-space:normal; }
     .moment-recollections > summary { width:fit-content; color:var(--accent); cursor:pointer; }
+    .moment-recollection-preview { display:-webkit-box; margin:4px 0 0 14px; color:var(--text); -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; white-space:pre-wrap; }
+    .moment-recollections[open] .moment-recollection-preview { display:none; }
     .moment-recollection { margin-top:8px; padding:4px 0 4px 10px; border-left:2px solid var(--border); }
     .moment-time { margin-left:auto; font-size:11px; }
     .conversation-call { padding:12px 15px; margin:14px 0; border:1px solid var(--border); border-radius:12px; }
@@ -798,7 +800,7 @@
         </div>
         <div class="box">
           <h2>身份短卡（常驻 / 每日复盘维护）</h2>
-          <p class="muted">人工编辑的卡默认固定；解除固定后，深夜复盘可依据认知更新。没有足够依据时保持不变。「用户的档案」始终由本人填写。</p>
+          <p class="muted">「我的人格」和用户档案由本人编辑。其余卡片在解除固定后，深夜复盘可依据当天的新认识更新。没有足够依据时保留原卡。</p>
           <div id="cardsBox"></div>
         </div>
         <div class="box">
@@ -885,7 +887,7 @@
         <div class="box">
           <h2>默认用途槽</h2>
           <p class="muted">测试使用已保存的供应商配置，发起一次简短请求并显示状态。识图槽测试文字连通性；语音请使用供应商试听。</p>
-          <p class="muted">主模型负责对话，也负责筛选、排序和最终身份卡。这些判断关闭思考，温度用下面的复盘温度，不跟着聊天温度，也不走主模型备用。<b>整理</b>负责总结和归并：轮后关注与场景、今日事件短句、超长阅读稿、一天速览、日终回顾、榜单短文、公开经历和游戏摘要。留空则用当前主模型，关闭思考，温度 0.1。短整理限制 4096 字；一天的长总结保留供应商自己的输出上限。<b>识图多模态</b>专门看她发来的图，看见的结果再交给心智；留空则只知道发了图，不会假装看见。语音、生图器官可跟对应槽，也可在插件齿轮里指定供应商。</p>
+          <p class="muted">主模型负责对话，也负责筛选、排序和最终身份卡。这些判断关闭思考，温度用下面的复盘温度，不跟着聊天温度，也不走主模型备用。<b>整理</b>负责总结和归并，包括轮后关注与场景、今日事件短句、超长阅读稿、一天速览、日终回顾、榜单短文、公开经历和游戏摘要。留空则用当前主模型，关闭思考，温度 0.1。<b>识图多模态</b>专门看她发来的图，看见的结果再交给心智；留空则只知道发了图，不会假装看见。语音、生图器官可跟对应槽，也可在插件齿轮里指定供应商。</p>
           <div class="slot-grid">
             <div><label>主模型</label><select id="slotChat" onchange="$('slotChatTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotChat', 'chat', this)">测试</button><span id="slotChatTestStatus" class="muted" role="status" aria-live="polite"></span></div>
             <div><label>JEV（决策）</label><select id="slotJev" onchange="$('slotJevTestStatus').textContent = ''"></select><button onclick="testSlotModel('slotJev', 'jev', this)">测试</button><span id="slotJevTestStatus" class="muted" role="status" aria-live="polite"></span></div>
@@ -984,7 +986,6 @@
                     <label>Top-P <span id="topPVal" class="slider-val"></span></label>
                     <input id="topPSlider" type="range" min="0.01" max="1" step="0.01" oninput="topPVal.textContent=this.value" />
                   </div>
-                  <div><label>最大输出</label><input id="maxTokens" type="number" min="128" max="384000" /></div>
                 </div>
                 <div class="row">
                   <div class="nogrow"><label>&nbsp;</label>
@@ -1996,6 +1997,7 @@
     document.querySelectorAll(".nav-item")
       .forEach(n => n.classList.toggle("active", n.dataset.section === id));
     if(typeof setCompanionVisible==='function')setCompanionVisible(id==='platform');
+    if(id==='chat' && sectionLoaded[id]) queueChatRefresh();
     if(id==='backups' && sectionLoaded[id]) {
       try { await loadBackups(); } catch(e) { $('backupState').textContent='状态读取失败：'+e.message; }
     }
@@ -2086,10 +2088,16 @@
     const turn = await api("/turns/last");
     renderTurn(turn);
   }
-  async function refreshTranscript() {
+  let transcriptRequest = 0;
+  async function refreshTranscript(keepPosition = false) {
+    const request = ++transcriptRequest;
     const moments = await api('/moments?take=100&source=all&includeRecollections=true&type=' + encodeURIComponent($('momentTypeFilter').value || '') +
       '&platform=' + encodeURIComponent($('momentPlatformFilter').value || ''));
+    if (request !== transcriptRequest) return;
     const box = $("transcript");
+    const scrollTop = box.scrollTop;
+    const keepScroll = keepPosition && box.scrollHeight - box.clientHeight - scrollTop > 24;
+    const existing = new Map(Array.from(box.querySelectorAll('.moment-recollections'), item => [item.dataset.momentId, item]));
     box.innerHTML = "";
     if (!moments.length) {
       const empty = document.createElement('p'); empty.className = 'muted'; empty.textContent = '这个范围内还没有经历。'; box.append(empty);
@@ -2103,20 +2111,32 @@
         '<span class="moment-badge">' + esc(m.platformLabel || m.sourcePlatform || '未记录平台') + '</span>' +
         (m.parentMomentId && m.type !== 'expression' ? '<span>关联观察</span>' : '') + '<time class="moment-time">' + esc(time) + '</time></div>' +
         '<div class="moment-body">' + esc(m.content || '') + '</div>';
-      if (m.hasRecollections) div.append(momentRecollections(m.id));
+      const recallId = m.recollectionMomentId || (m.hasRecollections ? m.id : null);
+      if (recallId) {
+        const details = existing.get(recallId) || momentRecollections(recallId, m.recollectionPreview);
+        if (recallId === m.id) div.append(details);
+        else div.insertBefore(details, div.lastElementChild);
+      }
       box.append(div);
     }
-    box.scrollTop = box.scrollHeight;
+    box.scrollTop = keepScroll ? scrollTop : box.scrollHeight;
   }
   function recollectionBody(text) {
     const heading = '【我想起】';
     return text.startsWith(heading) ? text.slice(heading.length).trimStart() : text;
   }
-  function momentRecollections(id) {
+  function momentRecollections(id, preview) {
     const details = document.createElement('details');
     details.className = 'moment-recollections';
+    details.dataset.momentId = id;
     const summary = document.createElement('summary');
-    summary.textContent = '我想起';
+    summary.textContent = '【我想起】';
+    if (preview) {
+      const snippet = document.createElement('span');
+      snippet.className = 'moment-recollection-preview';
+      snippet.textContent = recollectionBody(preview);
+      summary.append(snippet);
+    }
     const content = document.createElement('div');
     details.append(summary, content);
     let loading = false, loaded = false;
@@ -2142,6 +2162,29 @@
     });
     return details;
   }
+  let chatRefreshTimer = null;
+  let chatRefreshRunning = false;
+  let chatRefreshNeeded = false;
+  function queueChatRefresh() {
+    chatRefreshNeeded = true;
+    if (chatRefreshTimer !== null || chatRefreshRunning || document.hidden || !$('sec-chat').classList.contains('active')) return;
+    chatRefreshTimer = setTimeout(async () => {
+      chatRefreshTimer = null;
+      if (document.hidden || !$('sec-chat').classList.contains('active')) return;
+      chatRefreshNeeded = false;
+      chatRefreshRunning = true;
+      try {
+        await refreshTranscript(true);
+        renderTurn(await api('/turns/last'));
+      } catch (error) {
+        logLine('经历刷新失败：' + error.message);
+      } finally {
+        chatRefreshRunning = false;
+        if (chatRefreshNeeded) queueChatRefresh();
+      }
+    }, 180);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && chatRefreshNeeded) queueChatRefresh(); });
   async function retractLastUtterance() {
     const button = $("retractUtteranceBtn");
     const status = $("retractUtteranceState");
@@ -3068,7 +3111,6 @@
     $("tempSlider").value = t; $("tempVal").textContent = t;
     const tp = cur.topP > 0 ? cur.topP : 1;
     $("topPSlider").value = tp; $("topPVal").textContent = tp;
-    $("maxTokens").value = cur.maxTokens > 0 ? cur.maxTokens : 8192;
     $("thinking").checked = !!cur.thinkingEnabled;
     $("effort").value = cur.reasoningEffort || "high";
     $("hasKey").textContent = cur.hasApiKey ? "（已保存）" : "（未保存）";
@@ -3088,7 +3130,7 @@
     $("clearRelayKey").checked = false;
     $("hasRelayKey").textContent = cur.hasRelayKey ? "（已保存）" : "（未保存）";
     $("decisionTestStatus").textContent = "尚未测试当前配置；模型列表可见不代表账号可调用。";
-    ["tempSlider", "topPSlider", "maxTokens", "thinking", "effort", "transientRetries"].forEach(id => $(id).disabled = isDecisionProvider(cur) || isTtsProvider(cur));
+    ["tempSlider", "topPSlider", "thinking", "effort", "transientRetries"].forEach(id => $(id).disabled = isDecisionProvider(cur) || isTtsProvider(cur));
     $("timeout").disabled = isTtsProvider(cur);
     $("proxy").disabled = isTtsProvider(cur);
     updateDecisionHint();
@@ -3180,7 +3222,6 @@
       clearRelayKey: isDecisionProvider(cur) && $("clearRelayKey").checked,
       temperature: parseFloat($("tempSlider").value),
       topP: parseFloat($("topPSlider").value),
-      maxTokens: parseInt($("maxTokens").value) || 0,
       timeout: parseInt($("timeout").value) || 120,
       transientRetries: Math.max(0, Math.min(2, parseInt($("transientRetries").value) || 0)),
       proxy: $("proxy").value,
@@ -3652,20 +3693,22 @@
       line(`总结整理：${plan.organizerProviderId || "未配置"} / ${plan.organizerModel || "未配置"}`);
       if (plan.reviewTemperature != null) line(`判断温度：${plan.reviewTemperature}（只用于筛选、排序和身份卡）`);
       if (plan.providerOverride) line("筛选、排序和身份卡由服务器环境变量覆盖；整理槽不受影响。温度仍使用判断温度。");
-      if (plan.busy) line("日构建队列正在执行；可稍后重新检查进度。");
+      if (plan.busy) line("复盘队列正在执行；可稍后重新检查进度。");
       for (const item of plan.historicalFailures)
         line(`待处理 ${item.day}｜${item.stage}｜${item.reason}`);
       for (const item of plan.pendingReviews || [])
         line(`${item.day}｜${item.stage || '派生内容待整理'}｜${item.reason}。开始后只续做未完成项。`);
       for (const reason of plan.blockers) line("暂不能执行：" + reason);
       if (plan.days.length) line("执行顺序：" + plan.days.join(" → "));
+      else if (plan.periodReviewPending) line("日构建已完成；周、月复盘有待续做，已保存的周期会自动跳过。");
       else if (!plan.blockers.length) line("目标日期及之前的日构建均已完成，无需重复构建。");
       if (plan.recentAttempts.length) {
         line("最近构建记录（旧错误不会因再次尝试而清除）：");
         for (const item of plan.recentAttempts.slice(0, 8))
           line(`${item.day}｜${["pending", "deferred"].includes(item.status) ? "部分完成，待整理" : item.status === "waiting" ? "等待前置任务" : item.status}｜${item.stage}｜${item.reason}`);
       }
-      button.textContent = plan.historicalFailures.length ? "处理历史未完成日期，再构建目标日" : "按以上顺序开始构建";
+      button.textContent = plan.periodReviewPending ? "继续周、月复盘" :
+        plan.historicalFailures.length ? "处理历史未完成日期，再构建目标日" : "按以上顺序开始构建";
       button.disabled = !plan.ready;
     } catch (e) { box.textContent = "日构建检查失败：" + e.message; }
   }
@@ -3677,11 +3720,12 @@
   async function startDailyPlan() {
     if (!dailyPlan || !dailyPlan.ready) return;
     const day = dailyPlan.day;
+    const request = dailyPlan.periodReviewPending ? { day, periodOnly: true } : { day };
     dailyPlan = null;
     $("dailyStart").disabled = true;
     try {
-      const r = await api("/memory/daily-run", "POST", { day });
-      logLine("日构建队列已启动：" + r.days.join(" → ") + "｜" + r.message);
+      const r = await api("/memory/daily-run", "POST", request);
+      logLine(r.periodReviewPending ? r.message : "日构建队列已启动：" + r.days.join(" → ") + "｜" + r.message);
     } catch (e) { alert("启动被阻止：" + e.message); }
     await inspectDaily();
     await loadFailures();
@@ -4568,7 +4612,7 @@
         await api("/providers/" + encodeURIComponent(provider.id), "PUT", {
           type: "openai_chat_completion", displayName: "Ollama（本地游戏 Agent）",
           baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:3b", apiKey: "ollama",
-          temperature: 0.2, topP: 0.9, maxTokens: 2048, timeout: 120,
+          temperature: 0.2, topP: 0.9, timeout: 120,
           thinkingEnabled: false, reasoningEffort: "low"
         });
       }
@@ -5130,7 +5174,8 @@
       const obj = JSON.parse(e.data);
       if (!obj) return;
       // 每次连接都回放服务端最近 300 条，先替换旧视图，避免断线重连重复。
-      if (obj.hello) { logEl.replaceChildren(); return; }
+      if (obj.hello) { logEl.replaceChildren(); queueChatRefresh(); return; }
+      if (obj.conversationChanged) queueChatRefresh();
       if (obj.message) addLog(obj.message);
     } catch (err) {
       addLog(e.data);

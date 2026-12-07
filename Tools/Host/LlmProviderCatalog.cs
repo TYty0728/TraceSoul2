@@ -33,7 +33,7 @@ namespace TraceSoul2.Host
                 T("OpenRouter", "openrouter", OpenAiChat, "https://openrouter.ai/api/v1", "", 0.7f),
                 T("OpenRouter Decisions", "openrouter-decisions", OpenRouterDecisions, "https://openrouter.ai/api", "typesafe/jev-1.14", 0),
                 T("本地千问 TTS", "qwen-local-tts", QwenTts, "http://127.0.0.1:5088/v1", "qwen3-tts-local", 0),
-                T("Kimi 官方", "moonshot", OpenAiChat, "https://api.moonshot.cn/v1", "kimi-k3", 1f, 0.95f, 32768),
+                T("Kimi 官方", "moonshot", OpenAiChat, "https://api.moonshot.cn/v1", "kimi-k3", 1f, 0.95f),
                 T("Ollama", "ollama", OpenAiChat, "http://127.0.0.1:11434/v1", "", 0.7f)
             };
         }
@@ -116,7 +116,7 @@ namespace TraceSoul2.Host
 
         private static LlmProviderTemplate T(
             string key, string id, string type, string baseUrl, string model, float temperature,
-            float topP = 1f, int maxTokens = 8192)
+            float topP = 1f)
         {
             return new LlmProviderTemplate
             {
@@ -127,8 +127,7 @@ namespace TraceSoul2.Host
                 baseUrl = baseUrl,
                 model = model,
                 temperature = temperature,
-                topP = topP,
-                maxTokens = maxTokens
+                topP = topP
             };
         }
     }
@@ -143,6 +142,5 @@ namespace TraceSoul2.Host
         public string model { get; set; }
         public float temperature { get; set; }
         public float topP { get; set; }
-        public int maxTokens { get; set; }
     }
 }

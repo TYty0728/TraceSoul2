@@ -172,11 +172,81 @@ internal static partial class Program
             "状态 API 不回包时正文仍能发送，结束取消等待而不关闭共享 WS");
         var pending = (IDictionary)typeof(OneBotPlatformPlugin).GetField("pendingActions", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(qq);
         Require(pending.Count == 0, "取消后清除状态 API 的 echo 等待项");
+        var voice = new QqVoiceMemoryProbe(qq);
+        manager.RegisterExternal(voice);
+        async Task<ChatTurnResultData> ReplyWithVoice(int id, params string[] responses)
+        {
+            qq.HandleInbound(Frame(id), socket);
+            return await new KernelLogic(store, new AgentSequenceLlm(responses), manager)
+                .ProcessPluginEventAsync("typing", qq.TakeInbound().Single());
+        }
+
+        var priorSends = socket.Messages;
+        const string reply = "自动朗读的回复。";
+        var readAloud = await ReplyWithVoice(12, "{\"step\":\"finish\",\"reply\":\"自动朗读的回复。\"}");
+        var moments = store.GetMomentFeed(100, MomentTypes.Expression, "qq");
+        var replyMoment = moments.Single(x => x.Content == reply);
+        Require(socket.Messages == priorSends + 2 && socket.VoiceMessages == 1 &&
+            moments.All(x => x.Content != OneBotPlatformPrompts.Spoken(reply)),
+            "QQ 自动朗读仍发出一条文字和一条语音，正文只保存一条 Moment");
+        Require(store.GetRecentOperationalEvents(replyMoment.ConversationId, 100).Any(x =>
+            x.Kind == OperationalEventKindValues.OutboundVoice && x.Content == "已发送语音朗读本轮回复") &&
+            readAloud.ContributionResults.Single(x => x.CapabilityId == "qq.voice.send").ProducedEvent.IsOperational,
+            "自动朗读保留独立的语音发送回执");
+
+        voice.Fallback = true;
+        priorSends = socket.Messages;
+        const string fallback = "合成失败时的回复。";
+        await ReplyWithVoice(13, "{\"step\":\"finish\",\"reply\":\"合成失败时的回复。\"}");
+        moments = store.GetMomentFeed(100, MomentTypes.Expression, "qq");
+        Require(socket.Messages == priorSends + 1 && socket.VoiceMessages == 1 &&
+            moments.Count(x => x.Content.Contains(fallback)) == 1 &&
+            store.GetRecentOperationalEvents(replyMoment.ConversationId, 100).Any(x =>
+                x.Kind == OperationalEventKindValues.OutboundVoice && x.Content == "发送语音失败，已回退文字"),
+            "自动朗读失败回退时仍发文字，原句只保留一次，回执如实记录失败");
+
+        voice.Fallback = false;
+        priorSends = socket.Messages;
+        await ReplyWithVoice(14, "{\"step\":\"continue\",\"actions\":[{\"capability_id\":\"qq.voice.send\"," +
+            "\"arguments\":[{\"name\":\"text\",\"value\":\"只说这一句。\"}]}]}", "{\"step\":\"finish\",\"reply\":\"\"}");
+        Require(socket.Messages == priorSends + 1 && socket.VoiceMessages == 2 &&
+            store.GetMomentFeed(100, MomentTypes.Expression, "qq").Count(x => x.Content == "我说话 只说这一句。") == 1,
+            "独立 QQ 语音仍保留自己的发言正文");
+
         var finalCount = handler.Typing;
         await Task.Delay(5100);
         Require(handler.Typing == finalCount, "结束后不再定时刷新");
         Console.WriteLine("QQ typing checks passed: receipt, queue, continuation, final send, failure, cancellation and stop.");
 
+    }
+
+    private sealed class QqVoiceMemoryProbe : ITracePlugin, ITraceCallableContribution
+    {
+        private readonly OneBotPlatformAdapter adapter;
+        public bool Fallback { get; set; }
+        public TracePluginMetadataData Metadata { get; } =
+            new() { Id = "check.qq-voice", DisplayName = "离线 QQ 语音", Version = "1.0.0" };
+        public TraceContributionDescriptorData Descriptor { get; } =
+            BodyEffector("qq.voice.send", "check.qq-voice", BodyIds.Qq, BodyTierValues.Chat, BodyOrganValues.Voice);
+
+        public QqVoiceMemoryProbe(OneBotPlatformPlugin onebot) => adapter = new OneBotPlatformAdapter(onebot);
+        public void Register(TracePluginContext context) => context.AddCallable(this);
+        public void Shutdown() { }
+        public bool IsAvailable(TraceTurnContext context) => true;
+
+        public async Task<TraceCapabilityResultData> ExecuteAsync(
+            BrainCapabilityCallData call, TraceTurnContext context, CancellationToken token)
+        {
+            var text = call.GetArgument("text");
+            var result = await adapter.SendAsync(new TraceOutboundMessageData
+            {
+                Kind = Fallback ? TraceOutboundKinds.Text : TraceOutboundKinds.Voice,
+                Text = Fallback ? "（语音刚才没有成功发出来）\n" + text : text,
+                File = "voice-check.opus"
+            }, context, token);
+            if (Fallback) result.Status = "failed";
+            return result;
+        }
     }
 
     private sealed class TypingTransport : HttpMessageHandler
@@ -216,7 +286,7 @@ internal static partial class Program
     private sealed class TypingSocket : WebSocket
     {
         public Action<string> Reply;
-        public int Typing, Messages;
+        public int Typing, Messages, VoiceMessages;
         private WebSocketState state = WebSocketState.Open;
         public override WebSocketState State => state;
         public override WebSocketCloseStatus? CloseStatus => null;
@@ -235,6 +305,9 @@ internal static partial class Program
             else
             {
                 Messages++;
+                if (request.RootElement.GetProperty("params").TryGetProperty("message", out var message) &&
+                    message.GetString().StartsWith("[CQ:record,", StringComparison.Ordinal))
+                    VoiceMessages++;
                 Reply(JsonSerializer.Serialize(new { status = "ok", retcode = 0,
                     echo = request.RootElement.GetProperty("echo").GetString() }));
             }

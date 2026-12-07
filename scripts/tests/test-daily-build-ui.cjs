@@ -32,10 +32,11 @@ const sandbox = { $: id => nodes[id], document: { createElement: () => new Eleme
     }
     assert.equal(url, '/memory/daily-run');
     assert.equal(method, 'POST');
-    assert.deepEqual(JSON.parse(JSON.stringify(body)), { day: '2026-09-20' });
+    assert.deepEqual(JSON.parse(JSON.stringify(body)), status.periodReviewPending ?
+      { day: '2026-09-20', periodOnly: true } : { day: '2026-09-20' });
     posts++;
     status = { ...status, busy: true, ready: false };
-    return { days: status.days, message: '历史优先' };
+    return { days: status.days, periodReviewPending: status.periodReviewPending, message: '历史优先' };
   }
 };
 vm.createContext(sandbox);
@@ -91,8 +92,20 @@ vm.runInContext(html.slice(settingsStart, settingsEnd), sandbox);
   await sandbox.inspectDaily();
   await sandbox.startDailyPlan();
   assert.equal(posts, 1);
+  status = { ...status, days: [], historicalFailures: [], pendingReviews: [], busy: false, ready: false,
+    periodReviewPending: true, blockers: ['周、月复盘暂停'] };
+  await sandbox.inspectDaily();
+  assert.match(nodes.dailyPreflight.children.map(x => x.textContent).join('\n'), /周、月复盘有待续做/);
+  assert.equal(nodes.dailyStart.textContent, '继续周、月复盘');
+  await sandbox.startDailyPlan();
+  assert.equal(posts, 1, '保留周、月复盘暂停保护');
+  status = { ...status, blockers: [], ready: true };
+  await sandbox.inspectDaily();
+  assert.equal(nodes.dailyStart.disabled, false);
+  await sandbox.startDailyPlan();
+  assert.equal(posts, 2, '显式续做只启动周期复盘');
   assert.equal(nodes.dailyStart.disabled, true, '执行期间防止重复提交');
   await sandbox.startDailyPlan();
-  assert.equal(posts, 1);
+  assert.equal(posts, 2);
   console.log('Daily build UI checks passed: inspect first, blockers, explicit start and stale-plan invalidation.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -585,6 +585,7 @@ namespace TraceSoul2.Logic
         }
 
         private const string QqVoiceCapabilityId = "qq.voice.send";
+        internal const string QqReplyReadAloudPurpose = "朗读本轮 QQ 回复";
 
         /// <summary>语音插件开着时，正文直接念出。模型没另写一段，也不必等对方点名。</summary>
         private static void EnsureSpokenReply(
@@ -608,14 +609,16 @@ namespace TraceSoul2.Logic
                     string.Equals(x.CapabilityId, QqVoiceCapabilityId, StringComparison.Ordinal) &&
                     x.Status is "success" or "running" or "accepted"))
                 return;
-            AddVoice(output.expressions, new List<TraceContributionDescriptorData> { voice }, reply, string.Empty);
+            AddVoice(output.expressions, new List<TraceContributionDescriptorData> { voice }, reply, string.Empty,
+                QqReplyReadAloudPurpose);
         }
 
         private static void AddVoice(
             List<BrainCapabilityCallData> expressions,
             List<TraceContributionDescriptorData> effectors,
             string text,
-            string emotion)
+            string emotion,
+            string purpose = BodyOrganValues.Voice)
         {
             text = (text ?? string.Empty).Trim();
             if (text.Length == 0) return;
@@ -627,7 +630,7 @@ namespace TraceSoul2.Logic
             };
             if (!string.IsNullOrWhiteSpace(emotion))
                 arguments.Add(new BrainCallArgumentData { name = "emotion", value = Limit(emotion.Trim(), 40) });
-            expressions.Add(NewExpression(match.Id, BodyOrganValues.Voice, arguments));
+            expressions.Add(NewExpression(match.Id, purpose, arguments));
         }
 
         private static void AddImage(

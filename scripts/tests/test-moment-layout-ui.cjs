@@ -14,18 +14,33 @@ for (const id of ['wxxzCallStart','wxxzCallStop','content','transcript','momentT
   assert.ok(section('chat').includes('id="'+id+'"'),'保留对话和经历操作');
 assert.ok(html.indexOf('<h2>上下文与运行节奏</h2>')>html.indexOf('id="modelBox"'),'运行设置独立于供应商编辑区');
 const nodes = new Map();
+class Element {
+  constructor() { this.value = ''; this.children = []; this.dataset = {}; this.scrollHeight = 100; this.clientHeight = 40; this.scrollTop = 60; this.listeners = {}; }
+  set innerHTML(value) { this.html = value; this.children = []; }
+  get innerHTML() { return this.html; }
+  append(...children) { this.children.push(...children); }
+  insertBefore(child) { this.children.unshift(child); }
+  addEventListener(type, listener) { this.listeners[type] = listener; }
+  querySelectorAll(selector) { return this.children.flatMap(child =>
+    '.' + child.className === selector ? [child] : child.querySelectorAll(selector)); }
+}
 const node=id=>{
-  if(!nodes.has(id))nodes.set(id,{value:'',innerHTML:'',children:[],scrollHeight:10,append(child){this.children.push(child);}});
+  if(!nodes.has(id))nodes.set(id,new Element());
   return nodes.get(id);
 };
 const reads=[];
+const timers=[];
+let recallRows=[];
+node('sec-chat').classList = {contains: name => name === 'active'};
 const sandbox={ $:node, currentUsername:'本人',esc:x=>String(x).replaceAll('<','&lt;').replaceAll('>','&gt;'),
-  document:{createElement:()=>({})},renderTurn(){},ensureWxxzMonitorPolling(){},pollWxxzMonitor:async()=>{},
+  document:{createElement:()=>new Element(),addEventListener(){}},renderTurn(){},ensureWxxzMonitorPolling(){},pollWxxzMonitor:async()=>{},
+  setTimeout: callback => timers.push(callback), logLine: message => assert.fail(message),
   api:async url=>{
     reads.push(url);
     if(url==='/moments/catalog')return {types:[{id:'hearing',label:'我听见'}],platforms:[{id:'wxxz',label:'小智开发板'}]};
     if(url==='/turns/last')return {};
-    return [{role:'本人',type:'hearing',typeLabel:'我听见',sourcePlatform:'wxxz',platformLabel:'小智开发板',content:'<原始语音>',createdUnixMs:1}];
+    if(url==='/moments/incoming/recollections')return ['【我想起】\n<完整召回>'];
+    return [{role:'本人',type:'hearing',typeLabel:'我听见',sourcePlatform:'wxxz',platformLabel:'小智开发板',content:'<原始语音>',createdUnixMs:1}, ...recallRows];
   }
 };
 vm.createContext(sandbox);
@@ -45,5 +60,19 @@ vm.runInContext(html.slice(html.indexOf('  async function loadChat()'),html.inde
   const row=node('transcript').children.at(-1).innerHTML;
   assert.match(row,/我听见/);assert.match(row,/小智开发板/);assert.match(row,/&lt;原始语音&gt;/);
   assert.doesNotMatch(row,/<原始语音>/,'原文不能作为HTML执行');
+  recallRows = [{id:'reply', type:'expression', recollectionMomentId:'incoming', recollectionPreview:'【我想起】\n<召回预览>'}];
+  sandbox.queueChatRefresh(); sandbox.queueChatRefresh();
+  assert.equal(timers.length, 1, '同一批实时信号合并刷新');
+  await timers.shift()();
+  const detail = node('transcript').children.at(-1).children[0];
+  assert.equal(detail.children[0].textContent, '【我想起】');
+  assert.equal(detail.children[0].children[0].textContent, '<召回预览>', '合上时可看到文字预览');
+  detail.open = true;
+  await detail.listeners.toggle();
+  assert.equal(reads.at(-1), '/moments/incoming/recollections', '只看回复时沿原消息读取完整材料');
+  assert.equal(detail.children[1].children[0].textContent, '<完整召回>');
+  sandbox.queueChatRefresh();
+  await timers.shift()();
+  assert.equal(node('transcript').children.at(-1).children[0], detail, '自动刷新保留已展开内容');
   console.log('Moment layout UI checks passed: controls relocated, IDs unique, independent filters and escaped timeline.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

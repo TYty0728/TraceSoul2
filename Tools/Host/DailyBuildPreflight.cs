@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using SQLite;
 
 namespace TraceSoul2.Host
@@ -33,6 +34,18 @@ namespace TraceSoul2.Host
     // 与日构建共用 migration.sqlite3。读取不建表、不清状态，不调用模型。
     public static class DailyBuildHistory
     {
+        internal static string RequestStage(string prompt)
+        {
+            var text = prompt ?? "";
+            var heading = Regex.Match(text, @"【(\d+/\d+ [^】]{1,32})】");
+            if (!heading.Success) heading = Regex.Match(text, @"【([^】]{1,40})】");
+            return heading.Success ? heading.Groups[1].Value : null;
+        }
+
+        internal static string DisplayStage(string stage)
+            => stage?.StartsWith("我的人格（本轮逻辑请求 ", StringComparison.Ordinal) == true
+                ? "复盘请求（旧版阶段未标明）" : stage;
+
         public static List<DailyReviewState> ReadStates(string path)
         {
             if (!File.Exists(path)) return new List<DailyReviewState>();
@@ -124,7 +137,35 @@ namespace TraceSoul2.Host
         public float ReviewTemperature { get; set; }
         public bool ProviderOverride { get; set; }
         public bool Busy { get; set; }
-        public bool Ready => !Busy && Blockers.Count == 0 && Days.Count > 0;
+        public bool PeriodReviewPending { get; set; }
+        public bool Ready => !Busy && Blockers.Count == 0 && (Days.Count > 0 || PeriodReviewPending);
+    }
+
+    internal static class PeriodReviewSchedule
+    {
+        internal const string CursorOwner = "closed-ladder-period";
+
+        internal static DateTime MondayOf(DateTime day) => day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+
+        internal static string Latest(string saved, IEnumerable<string> periods)
+        {
+            var existing = periods.OrderBy(key => key, StringComparer.Ordinal).LastOrDefault();
+            return string.CompareOrdinal(saved, existing) > 0 ? saved : existing;
+        }
+
+        internal static IEnumerable<DateTime> DueWeeks(DateTime through, IEnumerable<string> days, string cursor)
+            => days.Select(ParseDay).Select(MondayOf).Distinct().OrderBy(week => week)
+                .Where(week => week.AddDays(6) <= through &&
+                    string.CompareOrdinal(week.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), cursor) > 0);
+
+        internal static IEnumerable<string> DueMonths(DateTime through, IEnumerable<string> weeks, string cursor)
+            => weeks.Select(week => week.Substring(0, 7)).Distinct(StringComparer.Ordinal)
+                .OrderBy(month => month, StringComparer.Ordinal)
+                .Where(month => string.CompareOrdinal(month, cursor) > 0 &&
+                    MondayOf(ParseDay(month + "-01").AddMonths(1).AddDays(-1)).AddDays(6) <= through);
+
+        internal static DateTime ParseDay(string day)
+            => DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     public static class DailyBuildPreflight
@@ -155,12 +196,12 @@ namespace TraceSoul2.Host
             result.HistoricalFailures = unfinished.Select(x => new DailyBuildIssue
             {
                 Day = x.DayKey, Status = x.Status,
-                Stage = history.FirstOrDefault(a => a.DayKey == x.DayKey)?.Stage ?? "旧版本未记录阶段",
+                Stage = DailyBuildHistory.DisplayStage(history.FirstOrDefault(a => a.DayKey == x.DayKey)?.Stage) ?? "旧版本未记录阶段",
                 Reason = x.Status == "running" ? "上次构建未正常结束" : FailureProtection.SafeReason(new InvalidOperationException(x.Error))
             }).ToList();
             result.RecentAttempts = history.Select(x => new DailyBuildIssue
             {
-                Day = x.DayKey, Status = x.Status, Stage = x.Stage,
+                Day = x.DayKey, Status = x.Status, Stage = DailyBuildHistory.DisplayStage(x.Stage),
                 Reason = x.Status == "done" ? "完成" : x.Status == "pending" || x.Status == "deferred" || x.Status == "waiting" ? x.Error : x.Status == "running" || x.Status == "interrupted"
                     ? "未正常结束或仍在运行" : FailureProtection.SafeReason(new InvalidOperationException(x.Error))
             }).ToList();

@@ -137,7 +137,7 @@ internal static partial class Program
         var snapshot = TraceJson.FromJson<TurnPayloadSnapshotData>(review.PayloadJson);
         using var promptResult = JsonDocument.Parse(llm.Requests[1].Split('\n').Single(line =>
             line.StartsWith('{') && line.Contains("\"capability_id\":\"memory.recall\"")));
-        Require(review.TriggerMomentId == triggerMessage.Id &&
+        Require(review.TriggerMomentId == triggerMessage.Id && review.ConversationId == triggerMessage.ConversationId &&
             snapshot.results.Single(x => x.capability_id == "memory.recall").payload ==
             promptResult.RootElement.GetProperty("payload").GetString(),
             "按触发消息回看的召回正文与实际提示中的召回材料一致");

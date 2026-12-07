@@ -9,15 +9,16 @@ namespace TraceSoul2.Host
     // 在没有网页订阅时也保留历史；回放与订阅在同一锁内完成。
     internal sealed class RecentEventLog : IDisposable
     {
+        internal readonly record struct Entry(string Message, bool ConversationChanged = false);
         public const int Capacity = 300;
         private readonly object gate = new object();
-        private readonly Queue<string> history = new Queue<string>();
-        private readonly List<Channel<string>> subscribers = new List<Channel<string>>();
+        private readonly Queue<Entry> history = new Queue<Entry>();
+        private readonly List<Channel<Entry>> subscribers = new List<Channel<Entry>>();
         private bool disposed;
 
         public Subscription Subscribe()
         {
-            var channel = Channel.CreateBounded<string>(new BoundedChannelOptions(Capacity)
+            var channel = Channel.CreateBounded<Entry>(new BoundedChannelOptions(Capacity)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleReader = true,
@@ -34,14 +35,20 @@ namespace TraceSoul2.Host
 
         public void Emit(string message)
         {
-            var line = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz") + " " + TraceLogFormat.Normalize(Sanitize(message));
+            var entry = new Entry(DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz") + " " + TraceLogFormat.Normalize(Sanitize(message)));
             lock (gate)
             {
                 if (disposed) return;
-                history.Enqueue(line);
+                history.Enqueue(entry);
                 while (history.Count > Capacity) history.Dequeue();
-                foreach (var channel in subscribers) channel.Writer.TryWrite(line);
+                foreach (var channel in subscribers) channel.Writer.TryWrite(entry);
             }
+        }
+
+        public void NotifyConversationChanged()
+        {
+            lock (gate)
+                foreach (var channel in subscribers) channel.Writer.TryWrite(new Entry(null, ConversationChanged: true));
         }
 
         internal static string Sanitize(string message)
@@ -68,13 +75,13 @@ namespace TraceSoul2.Host
         public sealed class Subscription : IDisposable
         {
             private readonly RecentEventLog owner;
-            private readonly Channel<string> channel;
-            internal Subscription(RecentEventLog owner, Channel<string> channel)
+            private readonly Channel<Entry> channel;
+            internal Subscription(RecentEventLog owner, Channel<Entry> channel)
             {
                 this.owner = owner;
                 this.channel = channel;
             }
-            public ChannelReader<string> Reader => channel.Reader;
+            public ChannelReader<Entry> Reader => channel.Reader;
             public void Dispose()
             {
                 lock (owner.gate)

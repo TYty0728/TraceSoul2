@@ -212,3 +212,21 @@ Windows 官方 CLI 1.5.15 已从 Google 发布源下载，SHA-512 与官方清�
 独立面板只监听本机回环地址。AI Studio Playground 来自现有桥接按模型的请求、429 和冷却统计，以太平洋时间的配额日查询。Antigravity 展示官方 `/usage` 快照及采集时间，可手动更新。Codex 通过本机 App Server 的 `account/rateLimits/read` 获取订阅窗口。New API 服务器通过现有 SSH 只读汇总近 24 小时中转用量，OpenRouter 的转发 Key 通过官方接口获取限额和当日用量，返回客户端的内容仅含汇总字段。OpenRouter 全账号余额需管理 Key 或账户页，Cursor、ChatGPT 网页及 Gemini 的账号数据目前可从官方页面抄录快照。已用真实本机接口、服务器只读查询和独立浏览器渲染验证。没有新增转发或远程服务。[OpenRouter Key 接口](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) · [Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md)
 
 Windows 桌面入口为带图标的单文件 GUI 启动器。它先检查面板健康接口，在需要时启动既有本机服务，再以 Edge 应用窗口打开同一地址，沿用 Edge 配置中的快照存储。已核对桌面副本、内嵌图标、可执行文件类型和本机健康接口。桌面实际启动被工具策略拦截，冷启动待实测。
+
+2026-12-02 工作区的 `打开额度面板.bat` 使用 LF 换行时，`cmd.exe` 在切换 UTF-8 代码页后把多行命令读成片段，服务未启动。将原文件的换行改为 CRLF 后，从实际 BAT 冷启动，面板健康接口和主页均返回 HTTP 200。
+
+### 2026-12-03 AIStudio2API 用量只读核对
+
+本机运行 v0.3.14，桥接隧道心跳正常。隔离 Edge 登录后验证管理页 `/?tab=usage` 能直达并显示 Argon 用量。宽屏侧栏可见「用量」，420 像素宽时入口位于顶部横向菜单的可视范围外，向右滚动可见。用量默认近 24 小时，历史可切至近 7 天；「配额日」从太平洋时间零点开始，12 月对应北京时间 16:00。独立额度面板也能读取同一账本。
+
+账本在北京时间 12 月 2 日 20:14 后至 12 月 3 日 21:07 前没有完成记录，随后持续记入 Argon 的 HTTP 200 请求。更早的统计仍可查到。空窗内的上游调用情况未核对。本次未做测试推理或重启桥接。
+
+### 2026-12-05 Gemini Playground 上游 503 与超时
+
+截至北京时间 10:13，线上 0.1.111 主备顺序为 Neon、Hydrogen、Gemini 3.8 Flash。本机桥和服务端响应均确认，07:32–09:51 间 Neon 有 11 次 HTTP 503，Hydrogen 有 1 次。Google Playground 均提示模型需求过高、稍后再试，同窗无 HTTP 429。按请求消息匹配，11 次 Neon 503 均有备用返回，09:51 Neon 和 Hydrogen 均 503 后由 Flash 返回。08:51 Neon 等待约 90 秒后由 TraceSoul 超时取消，桥接记为 499，Hydrogen 随后返回。错误保护将 Neon 503、Neon 超时和 Hydrogen 503 记为三类非阻塞报告。
+
+04:02 两次 HTTP 200 的空正文来自 4096 输出 token 全用于推理，随后 Flash 返回正文。当天 04:01 已完成 12 月 4 日的日复盘。09:59 Neon 成功处理新的 QQ 来信，有关联的文字出站记录。复查时本机桥和 SSH 心跳正常。只读核对，未调用测试推理、调整主备或重启服务。
+
+### 2026-12-05 本机 AI Studio 桥接额度归属
+
+北京时间 20:47，本机 AIStudio2API v0.3.14 正常运行，实时配置只启用 `playground`。当天用量账本有 136 条标记为 Playground 的请求，Build 为零，另有 11 条无通道标记的 429。该桥复用已登录的 Google 网页会话向 AI Studio Playground 发起生成，TraceSoul 使用的 Key 只用于本机桥接鉴权。按验证到的请求路径，生成使用 AI Studio 网页额度。此次只核对运行配置、账本与对应版本源码，未发送生成请求，也未核对 Google 项目用量或账单。[Google AI Studio 额度说明](https://aistudio.google.com/docs/google-ai-plans#gemini-api-usage)

@@ -256,7 +256,6 @@ namespace TraceSoul2.Host
                     model = template.model,
                     temperature = template.temperature,
                     topP = template.topP,
-                    maxTokens = template.maxTokens,
                     timeout = 120,
                     transientRetries = 2
                 };
@@ -696,25 +695,20 @@ namespace TraceSoul2.Host
         private static void ApplyMaintenanceConfig(DeepSeekConfigData config)
         {
             config.Temperature = 0.1f;
-            config.MaxTokens = 4096;
             config.ThinkingEnabled = false;
             config.ReasoningEffort = string.Empty;
         }
 
         private static void ApplyOrganizerConfig(DeepSeekConfigData config)
         {
-            config.Temperature = 0.1f;
-            config.ThinkingEnabled = false;
-            config.ReasoningEffort = string.Empty;
+            ApplyMaintenanceConfig(config);
             config.TimeoutSeconds = 600;
-            config.OmitOutputTokenLimit = true;
         }
 
         private void ApplyReviewConfig(DeepSeekConfigData config)
         {
             config.Temperature = data.reviewTemperature ?? 0.2f;
             config.TimeoutSeconds = 600;
-            config.OmitOutputTokenLimit = true;
         }
 
         private ILlmClient CreateReviewClientCore(string providerOverride, string modelOverride, bool reviewAttempt)
@@ -1153,7 +1147,7 @@ namespace TraceSoul2.Host
                     ? (LlmProviderCatalog.IsGeminiNative(item.type) ? 0.7f : 0.3f)
                     : item.temperature,
                 TopP = item.topP <= 0 ? 1f : item.topP,
-                MaxTokens = item.maxTokens <= 0 ? 8192 : item.maxTokens,
+                OmitOutputTokenLimit = true,
                 TimeoutSeconds = item.timeout <= 0 ? 120 : item.timeout,
                 TransientErrorRetries = item.transientRetries,
                 ThinkingEnabled = thinkingOverride ?? item.thinkingEnabled,
@@ -1216,6 +1210,8 @@ namespace TraceSoul2.Host
         public bool clearRelayKey { get; set; }
         public float temperature { get; set; }
         public float topP { get; set; }
+        // 保留旧供应商设置供旧版读取。当前 Host 的请求由上游决定输出上限。
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public int maxTokens { get; set; }
         public int timeout { get; set; }
         public int transientRetries { get; set; } = 2;

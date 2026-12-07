@@ -47,8 +47,8 @@ namespace TraceSoul2.Migrate
             Func<CancellationToken, Task<string>> request, CancellationToken cancellationToken)
         {
             Reserve(cancellationToken);
-            var title = System.Text.RegularExpressions.Regex.Match(messages.Count > 0 ? messages[0].content ?? "" : "", @"【([^】]{1,40})】");
-            if (title.Success) state.Report?.Invoke(state.Calls, title.Groups[1].Value);
+            var stage = Host.DailyBuildHistory.RequestStage(messages.Count > 0 ? messages[0].content : null);
+            if (stage != null) state.Report?.Invoke(state.Calls, stage);
             // Bound request count, not total wall time. Slow successful requests keep
             // their results; transport has its own deadline and bounded retry policy.
             return await request(cancellationToken);

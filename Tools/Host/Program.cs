@@ -555,26 +555,42 @@ app.MapGet("/moments", (SoulRuntime runtime, int? take, string source, string ty
     var scope = source == "wxxz" ? runtime.Wxxz.ContextConversationId : runtime.ConversationId;
     var rows = source == "all" ? runtime.Store.GetMomentFeed(Math.Clamp(take ?? 40, 1, 100), type, platform)
         : runtime.Store.GetRecentMoments(scope ?? "wxxz:not-connected", Math.Clamp(take ?? 40, 1, 100));
-    var recollections = includeRecollections == true ? runtime.MomentRecollections(rows.Select(x => x.Id)) : null;
-    return Results.Json(rows.Select(x => new
+    var visibleIds = rows.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+    var replyAnchors = rows.Where(x => x.Type == MomentTypes.Expression && !string.IsNullOrEmpty(x.ParentMomentId) &&
+        !visibleIds.Contains(x.ParentMomentId)).ToLookup(x => (x.ParentMomentId, x.ConversationId));
+    var recollections = includeRecollections == true ? runtime.MomentRecollections(visibleIds.Concat(replyAnchors.Select(x => x.Key.ParentMomentId))) : null;
+    return Results.Json(rows.Select(x =>
     {
-        x.Id,
-        role = EnvironmentLogic.MomentSpeaker(x, pair),
-        x.Type,
-        typeLabel = MomentTypes.Label(x.Type),
-        x.SourcePlatform,
-        platformLabel = MomentTypes.PlatformLabel(x.SourcePlatform),
-        x.ParentMomentId,
-        x.Content,
-        x.SourcePluginId,
-        x.CreatedUnixMs,
-        hasRecollections = recollections?.ContainsKey(x.Id) == true
+        var direct = recollections?.GetValueOrDefault((x.Id, x.ConversationId));
+        var anchor = direct != null ? x.Id : null;
+        var payloads = direct;
+        if (payloads == null && x.ParentMomentId != null && replyAnchors[(x.ParentMomentId, x.ConversationId)].FirstOrDefault() == x)
+        {
+            payloads = recollections?.GetValueOrDefault((x.ParentMomentId, x.ConversationId));
+            if (payloads != null) anchor = x.ParentMomentId;
+        }
+        var preview = payloads?.FirstOrDefault()?.EnumerateRunes().Take(180).Select(r => r.ToString());
+        return new
+        {
+            x.Id,
+            role = EnvironmentLogic.MomentSpeaker(x, pair),
+            x.Type,
+            typeLabel = MomentTypes.Label(x.Type),
+            x.SourcePlatform,
+            platformLabel = MomentTypes.PlatformLabel(x.SourcePlatform),
+            x.ParentMomentId,
+            x.Content,
+            x.SourcePluginId,
+            x.CreatedUnixMs,
+            hasRecollections = direct != null,
+            recollectionMomentId = anchor,
+            recollectionPreview = preview == null ? null : string.Concat(preview)
+        };
     }));
 });
 
 app.MapGet("/moments/{id}/recollections", (SoulRuntime runtime, string id) =>
-    Results.Json(runtime.MomentRecollections(new[] { id }).TryGetValue(id, out var recollections)
-        ? recollections.ToArray() : Array.Empty<string>()));
+    Results.Json(runtime.MomentRecollections(new[] { id }).Values.FirstOrDefault()?.ToArray() ?? Array.Empty<string>()));
 
 app.MapGet("/operational-events", (SoulRuntime runtime, int? take) =>
     Results.Json(runtime.Store.GetRecentOperationalEvents(
@@ -1154,15 +1170,16 @@ app.MapGet("/memory/daily-status", (HttpRequest request, [FromServices] DailyPip
 
 app.MapPost("/memory/daily-run", (DailyRunWrite body, [FromServices] DailyPipelineWorker worker) =>
 {
-    var plan = worker.Trigger(body == null ? null : body.day);
+    var plan = worker.Trigger(body?.day, body?.periodOnly == true);
     return Results.Json(new
     {
         started = true,
         day = plan.Day,
         days = plan.Days,
+        periodReviewPending = plan.PeriodReviewPending,
         available = worker.IsAvailable,
         migrateDll = worker.MigrateDll ?? string.Empty,
-        message = "已检查历史，将按旧日到目标日依次构建，遇错停止。"
+        message = plan.PeriodReviewPending ? "开始续做周、月复盘。" : "已检查历史，将按旧日到目标日依次构建，遇错停止。"
     });
 });
 
@@ -1199,13 +1216,13 @@ app.MapGet("/events", async (
                     StringComparison.Ordinal))
                 return;
 
-            string line;
+            RecentEventLog.Entry entry;
             using (var interval = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted))
             {
                 interval.CancelAfter(TimeSpan.FromSeconds(15));
                 try
                 {
-                    line = await reader.ReadAsync(interval.Token);
+                    entry = await reader.ReadAsync(interval.Token);
                 }
                 catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
                 {
@@ -1214,7 +1231,8 @@ app.MapGet("/events", async (
                     continue;
                 }
             }
-            await context.Response.WriteAsync("data: " + JsonSerializer.Serialize(new { message = line }) + "\n\n");
+            var data = entry.ConversationChanged ? "{\"conversationChanged\":true}" : JsonSerializer.Serialize(new { message = entry.Message });
+            await context.Response.WriteAsync("data: " + data + "\n\n");
             await context.Response.Body.FlushAsync();
         }
     }
@@ -1554,7 +1572,7 @@ internal sealed class LimitWrite
 }
 internal sealed class HeartbeatWrite { public int minMinutes { get; set; } public int maxMinutes { get; set; } }
 internal sealed class NerveWrite { public int top_k { get; set; } public string provider_id { get; set; } }
-internal sealed class DailyRunWrite { public string day { get; set; } }
+internal sealed class DailyRunWrite { public string day { get; set; } public bool periodOnly { get; set; } }
 internal sealed class ReviewSettingsWrite { public float? temperature { get; set; } }
 internal sealed class SelectWrite { public string id { get; set; } public string model { get; set; } }
 internal sealed class ForkWrite { public string fromDay { get; set; } public string note { get; set; } public bool freshMemory { get; set; } }

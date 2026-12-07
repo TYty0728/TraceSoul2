@@ -33,6 +33,20 @@ internal static partial class Program
         Require(success && called.SequenceEqual(plan.Days), "历史解决后才按顺序执行目标日，重复日期只执行一次");
         var empty = DailyBuildPreflight.Plan("2026-09-17", "2026-09-20", Array.Empty<string>(), states, Array.Empty<DailyBuildAttempt>());
         Require(empty.Days.Count == 0 && !empty.Ready, "已经完成的目标不能再次产生模型请求");
+        empty.PeriodReviewPending = true;
+        Require(empty.Ready && empty.Days.Count == 0, "已完成日可单独续做周期复盘");
+        empty.Blockers.Add("周期复盘已暂停");
+        Require(!empty.Ready, "周期复盘暂停时不能提交");
+        var through = new DateTime(2026, 12, 6);
+        var weekCursor = PeriodReviewSchedule.Latest("2026-11-23", new[] { "2026-11-16" });
+        var days = new[] { "2026-11-29", "2026-11-30", "2026-12-06", "2026-12-07" };
+        Require(PeriodReviewSchedule.DueWeeks(through, days, weekCursor).SequenceEqual(new[] { new DateTime(2026, 11, 30) }),
+            "周期续做跳过已保存的周和未结束的一周");
+        Require(PeriodReviewSchedule.DueMonths(through, new[] { "2026-11-23", "2026-11-30" }, "2026-10").SequenceEqual(new[] { "2026-11" }),
+            "月底所在的周结束后才续做对应月份");
+        Require(DailyBuildHistory.RequestStage("【我的人格】背景\n【我是谁】背景\n【3/3 更新当前状态】任务") == "3/3 更新当前状态" &&
+            DailyBuildHistory.DisplayStage("我的人格（本轮逻辑请求 3）") == "复盘请求（旧版阶段未标明）",
+            "日构建阶段选择实际步骤并纠正旧版人格标题的显示");
         var latePrivate = DailyBuildPreflight.Plan("2026-09-17", "2026-09-20", new[] { "2026-09-17" }, states, Array.Empty<DailyBuildAttempt>());
         Require(latePrivate.Days.SequenceEqual(new[] { "2026-09-17" }), "完成日有迟到对话时仍排入处理，旧完成标记不遮蔽新增来源");
         var publicOnly = DailyBuildPreflight.Plan("2026-09-17", "2026-09-20", Array.Empty<string>(), states,

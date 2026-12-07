@@ -14,7 +14,6 @@
       "apiKey": "",
       "temperature": 0.7,
       "topP": 1,
-      "maxTokens": 8192,
       "timeout": 120,
       "transientRetries": 3,
       "proxy": "",

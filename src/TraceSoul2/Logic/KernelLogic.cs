@@ -712,6 +712,8 @@ namespace TraceSoul2.Logic
             List<BrainCapabilityCallData> immediate;
             List<BrainCapabilityCallData> images;
             ExpressorLogic.PartitionExpressions(final.expressions, out immediate, out images);
+            var hasQqTextMoment = final.expression_capability_id == "qq.text.send" &&
+                expression?.ProducedEvent?.PluginId == "builtin.onebot" && !expression.ProducedEvent.IsOperational;
             foreach (var extra in immediate)
             {
                 if (IsQzonePublishCapability(extra.capability_id) && !AllowsQzonePublish(turn))
@@ -742,7 +744,8 @@ namespace TraceSoul2.Logic
                     });
                     continue;
                 }
-                await ExecuteSyncExtraAsync(extra, turn, conversationId, cancellationToken);
+                var isReadAloud = hasQqTextMoment && extra.purpose == ExpressorLogic.QqReplyReadAloudPurpose;
+                await ExecuteSyncExtraAsync(extra, turn, conversationId, isReadAloud, cancellationToken);
             }
 
             await RunTurnCompleteHooksAsync(turn);
@@ -785,14 +788,28 @@ namespace TraceSoul2.Logic
             BrainCapabilityCallData extra,
             TraceTurnContext turn,
             string conversationId,
+            bool isReadAloud,
             CancellationToken cancellationToken)
         {
             var extraCall = CloneCall(extra, null, null);
             try
             {
                 var extraResult = await ExecuteWithQzoneMediaAsync(extraCall, turn, cancellationToken);
-                if (extraResult != null && extraResult.ProducedEvent != null)
-                    PersistPluginEvent(conversationId, extraResult.ProducedEvent, turn.Environment);
+                var produced = extraResult?.ProducedEvent;
+                if (produced != null)
+                {
+                    // 正文已随 QQ 文字表达入库。自动朗读及其文字回退只留发送结果。
+                    if (isReadAloud && produced.PluginId == "builtin.onebot" &&
+                        extraResult.Status is "success" or "failed")
+                    {
+                        produced.IsOperational = true;
+                        produced.Content = extraResult.Status == "success"
+                            ? "已发送语音朗读本轮回复"
+                            : "发送语音失败，已回退文字";
+                        extraResult.Payload = produced.Content;
+                    }
+                    PersistPluginEvent(conversationId, produced, turn.Environment);
+                }
                 turn.Workspace.Results.Add(extraResult);
             }
             catch (Exception exception)

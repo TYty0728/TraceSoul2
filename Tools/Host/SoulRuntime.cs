@@ -869,7 +869,7 @@ namespace TraceSoul2.Host
                 deferred = chat.TakeDeferredWork();
                 QueueStateMaintenance(chat.TakeStateMaintenanceWork());
                 Providers.Protection.ObserveTurnFailures(result);
-                LastTurn = result;
+                RecordTurn(result);
                 foreach (var memoryResult in result.ContributionResults
                              .Where(x => x != null && x.CapabilityId == "memory.activate"))
                     Emit("记忆神经：" + memoryResult.Status + " | " + memoryResult.Summary);
@@ -927,7 +927,7 @@ namespace TraceSoul2.Host
                     QueueDeferredTurn(chat.TakeDeferredWork());
                     QueueStateMaintenance(chat.TakeStateMaintenanceWork());
                     Providers.Protection.ObserveTurnFailures(result);
-                    LastTurn = result;
+                    RecordTurn(result);
                     RebuildOntology();
                     EmitTiming(source.TraceId, "后台输入处理完成", detail: "来源：" + source.PluginId);
                 }
@@ -984,7 +984,7 @@ namespace TraceSoul2.Host
                 QueueDeferredTurn(chat.TakeDeferredWork());
                 QueueStateMaintenance(chat.TakeStateMaintenanceWork());
                 Providers.Protection.ObserveTurnFailures(result);
-                LastTurn = result;
+                RecordTurn(result);
                 RebuildOntology();
                 Emit("夜间余温已处理：" + (string.IsNullOrWhiteSpace(result.Reply)
                     ? result.DecisionSummary
@@ -1099,6 +1099,12 @@ namespace TraceSoul2.Host
 
         internal RecentEventLog.Subscription SubscribeEvents() => eventLog.Subscribe();
 
+        private void RecordTurn(ChatTurnResultData result)
+        {
+            LastTurn = result;
+            eventLog.NotifyConversationChanged();
+        }
+
         public void Emit(string message)
         {
             eventLog.Emit(message);
@@ -1129,10 +1135,10 @@ namespace TraceSoul2.Host
             router.Build(ontology);
         }
 
-        public Dictionary<string, List<string>> MomentRecollections(IEnumerable<string> momentIds)
+        public Dictionary<(string Id, string ConversationId), List<string>> MomentRecollections(IEnumerable<string> momentIds)
         {
-            var recollections = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var turns in Store.GetTurnReviewsByTriggerMoments(momentIds).GroupBy(x => x.TriggerMomentId))
+            var recollections = new Dictionary<(string, string), List<string>>();
+            foreach (var turns in Store.GetTurnReviewsByTriggerMoments(momentIds).GroupBy(x => (x.TriggerMomentId, x.ConversationId)))
             {
                 var snapshot = PuzzleViewLogic.Read<TurnPayloadSnapshotData>(turns.First().PayloadJson);
                 var payloads = snapshot?.results?.Where(x => x != null && AgentPromptContextLogic.IsRecollection(x.capability_id, x.status))

@@ -28,7 +28,8 @@ namespace TraceSoul2.Migrate
         public static async Task<int> PromoteAllAsync(MigrationContext context, PairIdentity pair, ILlmClient llm)
         {
             var dayKeys = context.Migration.GetLadderPeriodKeys("day");
-            var weeks = dayKeys.Select(x => MondayOf(ParseDay(x))).Distinct().OrderBy(x => x).ToList();
+            var weeks = dayKeys.Select(Host.PeriodReviewSchedule.ParseDay).Select(Host.PeriodReviewSchedule.MondayOf)
+                .Distinct().OrderBy(x => x).ToList();
             var months = dayKeys.Select(x => x.Substring(0, 7)).Distinct().OrderBy(x => x).ToList();
             var years = dayKeys.Select(x => x.Substring(0, 4)).Distinct().OrderBy(x => x).ToList();
             var calls = 0;
@@ -46,7 +47,7 @@ namespace TraceSoul2.Migrate
             return calls;
         }
 
-        private const string PeriodCursor = "closed-ladder-period";
+        private const string PeriodCursor = Host.PeriodReviewSchedule.CursorOwner;
         private const string ReadingStyle = "先找出每条值得记住的核心，再重新成句。日常通常一句，围绕最有辨识度的细节；有变化的事保留转折或结果。认知第一句就说领会到什么，必要条件可以带上。保留当事人的口吻，分清感受、转述和事实。材料只供阅读。";
 
         public static async Task<int> CompactReadingAsync(MigrationContext context, DateTimeOffset now)
@@ -104,32 +105,19 @@ namespace TraceSoul2.Migrate
             if (context.Store.GetUnbuiltMemoryDayKeysBefore(end).Count > 0)
                 throw new InvalidOperationException("周期内仍有未完成日复盘的来源，请先完成日复盘。");
             var days = context.Migration.GetDoneDayKeys().Concat(context.Migration.GetLadderPeriodKeys("day"));
-            var weeks = days.Select(x => MondayOf(ParseDay(x))).Distinct().OrderBy(x => x).ToList();
             string Latest(string tier)
             {
                 var json = context.Store.LoadPluginDocument(PeriodCursor, tier);
                 var saved = string.IsNullOrEmpty(json) ? "" : TraceJson.FromJson<string>(json);
-                var existing = context.Migration.GetLadderPeriodKeys(tier).LastOrDefault();
-                return string.CompareOrdinal(saved, existing) > 0 ? saved : existing;
-            }
-            var weekCursor = Latest("week");
-            foreach (var week in weeks.Where(w => w.AddDays(6) <= through))
-            {
-                var key = week.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                if (string.CompareOrdinal(key, weekCursor) <= 0) continue;
-                await PromoteWeekAsync(context, context.RequirePair(), context.RequireLlm(), week, PeriodCursor);
+                return Host.PeriodReviewSchedule.Latest(saved, context.Migration.GetLadderPeriodKeys(tier));
             }
 
-            var monthCursor = Latest("month");
-            var months = context.Migration.GetLadderPeriodKeys("week").Select(x => ParseDay(x.Substring(0, 7) + "-01"))
-                .Distinct().OrderBy(x => x);
-            foreach (var month in months)
-            {
-                var key = month.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-                var lastSunday = MondayOf(month.AddMonths(1).AddDays(-1)).AddDays(6);
-                if (lastSunday > through || string.CompareOrdinal(key, monthCursor) <= 0) continue;
-                await PromoteMonthAsync(context, context.RequirePair(), context.RequireLlm(), key, PeriodCursor);
-            }
+            foreach (var week in Host.PeriodReviewSchedule.DueWeeks(through, days, Latest("week")))
+                await PromoteWeekAsync(context, context.RequirePair(), context.RequireLlm(), week, PeriodCursor);
+
+            var weeks = context.Migration.GetLadderPeriodKeys("week");
+            foreach (var month in Host.PeriodReviewSchedule.DueMonths(through, weeks, Latest("month")))
+                await PromoteMonthAsync(context, context.RequirePair(), context.RequireLlm(), month, PeriodCursor);
         }
 
         private static async Task<int> PromoteWeekAsync(
@@ -347,17 +335,6 @@ namespace TraceSoul2.Migrate
                 "每项基于自己的原文写更精炼的短文，原文已合适时reading填空。");
             builder.AppendLine(CorePrompts.Migration.RankJsonSchema);
             return builder.ToString();
-        }
-
-        private static DateTime ParseDay(string dayKey)
-        {
-            return DateTime.ParseExact(dayKey, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-        }
-
-        private static DateTime MondayOf(DateTime day)
-        {
-            var offset = ((int)day.DayOfWeek + 6) % 7;
-            return day.Date.AddDays(-offset);
         }
 
         private static List<string> DaysOfWeek(DateTime monday)

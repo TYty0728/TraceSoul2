@@ -29,6 +29,11 @@ internal static partial class Program
         first.Dispose();
         log.Emit("after-dispose");
         Require(Drain(second).Single().EndsWith("after-dispose"), "关闭一个页面不能影响另一个页面");
+        log.NotifyConversationChanged();
+        Require(second.Reader.TryRead(out var change) && change.ConversationChanged && change.Message == null,
+            "已连接的页面收到不带对话内容的刷新信号");
+        using var afterChange = log.Subscribe();
+        Require(Drain(afterChange).All(line => line != null), "刷新信号不混进历史日志回放");
 
         foreach (var encoded in new[] { "data:image/png;base64," + new string('A', 10000),
                      "base64://" + new string('B', 10000), new string('C', 10000),
@@ -126,7 +131,7 @@ internal static partial class Program
     private static List<string> Drain(RecentEventLog.Subscription subscription)
     {
         var lines = new List<string>();
-        while (subscription.Reader.TryRead(out var line)) lines.Add(line);
+        while (subscription.Reader.TryRead(out var line)) lines.Add(line.Message);
         return lines;
     }
 }
