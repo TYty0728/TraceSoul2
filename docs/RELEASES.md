@@ -9,6 +9,8 @@
 
 SDK 保持 1.19.0。
 
+2026-12-07 发布确认。`v0.1.112` 指向 `12a56e1`。发布、Docker 升级与复盘恢复 CI 通过。匿名 latest 指向本版，三个平台完整包、SDK 和 9 份 SHA-256 均可公开读取，校验值与 GitHub 资产摘要一致。隔离 Host 验证召回预览、只看回复、完整正文、会话隔离及真实轮次完成后的刷新事件。WebUI 可检查更新，服务器待安装。[版本](https://github.com/TYty0728/TraceSoul2/releases/tag/v0.1.112) · [发布与 Docker 升级](https://github.com/TYty0728/TraceSoul2/actions/runs/47737861046) · [复盘恢复](https://github.com/TYty0728/TraceSoul2/actions/runs/47737861104)
+
 ## 0.1.111（2026-12-03）
 
 - WebUI 的「经历与对话」在触发消息下显示可展开的「我想起」。新消息到来后仍可按原轮回看，历史消息直接读取已经保存的召回内容。
