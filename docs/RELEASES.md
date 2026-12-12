@@ -8,6 +8,8 @@
 
 SDK 保持 1.19.0。Host 构建及目标、夜间、记忆范围、主体连续性、Agent 提示与契约、环境隔离、轮后整理、撤回、Prompt 布局共 10 项专项通过。
 
+2026-12-12 发布确认。`v0.1.113` 指向 `4e86f7c`。[发布与 Docker 升级](https://github.com/TYty0728/TraceSoul2/actions/runs/48957142448)、[复盘恢复](https://github.com/TYty0728/TraceSoul2/actions/runs/48957142172)均通过。匿名 latest 指向[本版](https://github.com/TYty0728/TraceSoul2/releases/tag/v0.1.113)，三平台完整包、从 0.1.112 升级的增量包及文件清单公开可访问，9 份 SHA-256 与 GitHub 资产摘要一致，SDK 1.19.0 在列。WebUI 可检查更新，未部署服务器。
+
 ## 0.1.112（2026-12-07）
 
 - QQ 等后台对话完成后，已打开的「经历与对话」自动刷新。成功召回显示「【我想起】」和正文预览，展开可读完整材料。只筛选回复时也能沿原轮查看。
