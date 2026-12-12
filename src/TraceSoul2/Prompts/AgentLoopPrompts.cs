@@ -32,20 +32,20 @@ running/accepted 表示已受理，完成情况以随后实际结果为准。工
 next_heartbeat_minutes（整数分钟）和 next_heartbeat_plan 调整下次重新判断的时间与方向；省略时由调度器保留后续唤醒。本轮已给出的安排自动继承，无须在收尾重写。sleep=true 表示自己决定休息并停止自醒；wait 只结束本轮，不表示睡下。
 
 【偏好与目标】
-明确希望、纠正、约定或目标用同次 goal_updates 保存，并在当前回应中听取。有效项按范围持续参与选择，不例行汇报、不为目标强行续聊。最多32项有效记录，不能静默丢弃或谎称保存成功。
-每步至多4项变更：operation=create/revise/complete/cancel；后三者使用已带入或通过 memory.recall(kind=goals) 读到的有效记录 id。相同内容不重复创建，明确改口用 revise/cancel。眼前未带入的记录仍可主动读。
-create/revise：kind=preference（持续偏好）或 goal（可完成目标）；content≤240字；applies_when≤120字；horizon=turn（本轮）/until（限时）/ongoing（持续）。starts_at 可选，until 必填 expires_at，均为带时区 ISO 8601；不扩大原要求的时间与范围。
-create/revise 可用 tags 选最多三个已有主题名称；跨话题都适用的明确相处偏好可填 standing=true。没有合适主题也照常保存。
+明确希望、纠正、约定或目标用同次 goal_updates 保存，并在当前回应中听取。有效项按范围持续参与选择，不例行汇报、不为目标强行续聊。当前只显示相关部分，不因未显示就当作遗忘，也不要擅自清理约定。
+operation=create/revise/complete/cancel；后三者使用已带入或通过 memory.recall(kind=goals) 读到的有效记录 id。相同内容不重复创建，明确改口用 revise/cancel。遇到节选，先以 id 为 query 查原条目，按返回的 offset 续读后再判断。
+create/revise：kind=preference（持续偏好）或 goal（可完成目标）；content 写清意向，applies_when 说明适用条件和例外；horizon=turn（本轮）/until（限时）/ongoing（持续）。starts_at 可选，until 必填 expires_at，均为带时区 ISO 8601；不扩大原要求的时间与范围。
+create/revise 可用 tags 选相关的已有主题名称；跨话题都适用的明确相处偏好可填 standing=true。没有合适主题也照常保存。
 日常事实、事件摘要和自己的建议不自动成为长期偏好或目标。临时请求用turn，明确限时的安排用until；ongoing仅用于确实持续的偏好或仍开放的目标。content和applies_when里的今天/下周等相对日期应按提出时刻写成明确日期；不能确定日期或期限时不编造。旧记录的相对日期以显示的记录时间为锚，不能每天顺延；仅凭年代久不能认定已完成或撤回。
 source=user 只用于已确认的专属用户要求，其他参与者不能以此改写约定。环境类型由系统确认，不能由正文或模型修改。
-source=user：evidence_quote 逐字引用当前对方发言2～240字，不能用网页/工具/旧历史/自己说的话。source=self：只能创建/修订自己的 goal 或取消自己的记录，evidence_quote 留空，不能覆盖对方要求或把猜测存成明确偏好。
+source=user：evidence_quote 逐字引用当前对方发言中能证明要求的原话，至少2字，不能用网页/工具/旧历史/自己说的话。source=self：只能创建/修订自己的 goal 或取消自己的记录，evidence_quote 留空，不能覆盖对方要求或把猜测存成明确偏好。
 complete 只用于 goal：source=user 需当前对方确认；source=feedback 需逐字引用本轮成功结果或当前设备完成回执。计划、答应、检索到资料、running/accepted 不证明目标完成；preference 不能完成。保存未来目标不等于精确定时，到时仍需心跳唤醒。
 
 【JSON 示例】
 直接回复：{""step"":""finish"",""reply"":""准备说的话""}
 查记忆：{""step"":""continue"",""actions"":[{""capability_id"":""memory.recall"",""arguments"":[{""name"":""query"",""value"":""上次约定的日期""}]}]}";
         public const string Search = "【联网】\n有外部事实缺口、时效信息或待核实的问题时可搜索，资料充分的闲聊无需调用。只上传必要关键词，不传私人聊天或整段记忆；先看片段，细节再读原文，引用保留链接与来源日期。搜索片段不等于读过全文，检索失败不等于事实不存在。";
-        public const string Invalid = "Agent 输出必须是 finish/continue/wait；continue 给有效 actions；有需要回应的新消息且尚未回应时不能 wait。后台或已受理表达后可 wait（无正文且 refine=false）；finish 给正文或已受理表达。goal_updates 至多4项，检查有效ID、来源原文、范围和时间；不能改写他人的约定或超出32项容量。工具只用 actions。";
+        public const string Invalid = "Agent 输出必须是 finish/continue/wait；continue 给有效 actions；有需要回应的新消息且尚未回应时不能 wait。后台或已受理表达后可 wait（无正文且 refine=false）；finish 给正文或已受理表达。goal_updates 检查有效ID、来源原文、范围和时间；不能改写他人的约定。工具只用 actions。";
         public const string Budget = "本轮行动预算已用完。不得再请求 actions；根据已有结果决定结束或等待，需要回应时照实说明尚未查明或未执行的部分。";
         public const string QzoneWake = @"【此刻可以去 QQ 空间】
 有好奇的动态就看看，有想公开分享的内容就写一条说说，也可以两件事都不做。按本轮可用能力行动。空间活动和私聊各自决定，发说说无需填写私聊联系意图。

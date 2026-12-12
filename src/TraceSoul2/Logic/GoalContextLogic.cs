@@ -27,7 +27,7 @@ internal static class GoalContextLogic
         if (labels == null || labels.Count == 0 || EnvironmentLogic.IsPublic(turn)) return null;
         return turn.Services.Storage.GetActiveLifeTags()
             .Where(tag => labels.Contains(tag.Label, StringComparer.Ordinal)).GroupBy(tag => tag.Label, StringComparer.Ordinal)
-            .Where(group => group.Count() == 1).Select(group => group.Single().Id).Take(3).ToList();
+            .Where(group => group.Count() == 1).Select(group => group.Single().Id).ToList();
     }
 
     public static string Build(TraceTurnContext turn, long now, string change = null)
@@ -61,6 +61,7 @@ internal static class GoalContextLogic
 
         var selected = new StringBuilder();
         var selectedCount = 0;
+        var omitted = false;
         foreach (var candidate in candidates)
         {
             var label = candidate.Priority switch
@@ -70,15 +71,15 @@ internal static class GoalContextLogic
                 2 => "近期安排",
                 _ => "可能相关"
             };
-            var row = label + "｜" + Format(candidate.Item, now);
-            if (selected.Length + row.Length + 1 > TurnBudget) continue;
+            var row = label + "｜" + Format(candidate.Item, now, preview: true);
+            if (selected.Length + row.Length + 1 > TurnBudget) { omitted = true; continue; }
             selected.Append(row).Append('\n');
             selectedCount++;
         }
         turn.Services.LogDiagnostic(turn.TraceId, "偏好与目标读取", detail: $"入选={selectedCount}｜有效={items.Count}｜字符={selected.Length}");
         return selected.Length == 0 ? "" : "\n【当下与未来：本轮读到的偏好和目标】\n" +
             "结合眼前意图、适用条件和日期理解。相对日期以记录时间为锚。需要旧约定或原话时用 memory.recall 的 goals 读取。\n" +
-            selected;
+            selected + (omitted ? "另有候选未展开，可按事项查询。\n" : "");
     }
 
     public static TraceCapabilityResultData Recall(TraceTurnContext turn, MemoryReadScope scope,
@@ -90,25 +91,28 @@ internal static class GoalContextLogic
         var tags = labels.Count == 0 ? new List<LifeTagRecord>() : turn.Services.Storage.GetActiveLifeTags()
             .Where(tag => labels.Contains(tag.Label, StringComparer.Ordinal)).ToList();
         var queryTerms = Terms(query);
-        var pool = records.Select(item =>
+        var exact = byId.ContainsKey(query) || Guid.TryParseExact(query, "N", out _);
+        var pool = new List<(GoalRecord Item, GoalRecord Context, float Score)>();
+        foreach (var item in records)
         {
+            if (exact && item.Id != query) continue;
             // Older completion and cancellation records contain only the original content and the outcome.
             var context = item.AppliesWhen == null && item.ReplacesId != null && byId.TryGetValue(item.ReplacesId, out var previous)
                 ? previous : item;
-            var terms = Terms(context.Content + "\n" + context.AppliesWhen);
-            return (Item: item, Context: context, SearchTerms: terms, Score: Match(queryTerms, terms));
-        }).Where(x => (!scope.HasDate || WithinScope(x.Context, scope)) &&
-            (tags.Count == 0 || tags.Any(tag => MatchesTopic(x.Context, x.SearchTerms, tag)))).ToList();
-
-        var exact = pool.Where(x => x.Item.Id == query).ToList();
-        if (exact.Count > 0 || Guid.TryParseExact(query, "N", out _)) pool = exact;
-        var precise = exact.Count > 0 || pool.Any(x => x.Score >= 0.12f);
-        if (exact.Count == 0 && !scope.HasDate && tags.Count == 0 && precise)
+            if (scope.HasDate && !WithinScope(context, scope)) continue;
+            var terms = !exact || tags.Count > 0 ? Terms(context.Content + "\n" + context.AppliesWhen) : null;
+            if (tags.Count > 0 && !tags.Any(tag => MatchesTopic(context, terms, tag))) continue;
+            pool.Add((item, context, exact ? 1f : Match(queryTerms, terms)));
+        }
+        var precise = exact || pool.Any(x => x.Score >= 0.12f);
+        if (!exact && !scope.HasDate && tags.Count == 0 && precise)
             pool = pool.Where(x => x.Score >= 0.12f).ToList();
 
         var page = pool.OrderByDescending(x => x.Score).ThenByDescending(x => GoalMemoryLogic.Live(x.Item, turn, now))
             .ThenByDescending(x => x.Item.UpdatedUnixMs).ThenBy(x => x.Item.Id, StringComparer.Ordinal)
-            .Skip(offset).Take(RecallPageSize).ToList();
+            .SelectMany(record => Parts(record.Item.Id, Format(record.Context, now, record.Item.Id))
+                .Select(part => (record.Item, Part: part)))
+            .Skip(offset).Take(RecallPageSize + 1).ToList();
         var header = "【偏好与目标的本次读取】\n" + scope.Description + "；主题：" +
             (labels.Count == 0 ? "未限定" : string.Join("、", labels)) + "\n" +
             "有明确日期按计划窗口读取，其余按记录日期。计划记录不证明已经发生。\n";
@@ -117,9 +121,9 @@ internal static class GoalContextLogic
         if (!precise) text.AppendLine("以下按指定范围浏览，尚无明确词面匹配。");
         var readIds = ReadIds(turn);
         var evidence = new List<string>();
-        foreach (var record in page)
+        var shown = 0;
+        foreach (var record in page.Take(RecallPageSize))
         {
-            readIds.Add(record.Item.Id);
             var status = GoalMemoryLogic.Live(record.Item, turn, now) ? "有效" : record.Item.Status switch
             {
                 "completed" => "已完成",
@@ -127,12 +131,14 @@ internal static class GoalContextLogic
                 "superseded" => "已修订",
                 _ => "已过期"
             };
-            text.Append(status).Append("｜").Append(Format(record.Context, now, record.Item.Id))
-                .Append("｜档案时间 ").Append(Time(record.Item.UpdatedUnixMs))
+            if (shown > 0 && text.Length + record.Part.Length > AgentPromptContextLogic.ResultPayloadBudget - TurnBudget) break;
+            readIds.Add(record.Item.Id);
+            text.Append(status).Append("｜").Append(record.Part).Append("｜档案时间 ").Append(Time(record.Item.UpdatedUnixMs))
                 .Append("｜").AppendLine(ToolExperienceLogic.SourceReference(turn, record.Item.SourceMomentId));
             evidence.Add("moment:" + record.Item.SourceMomentId);
+            shown++;
         }
-        if (offset + page.Count < pool.Count) text.Append("还有条目，保持范围与 query，传 offset=").Append(offset + page.Count).AppendLine(" 继续。");
+        if (shown < page.Count) text.Append("还有内容，保持范围与 query，传 offset=").Append(offset + shown).AppendLine(" 继续。");
         return new() { Status = "success", Summary = "已读取范围内的偏好与目标档案。", Payload = text.ToString(), EvidenceRefs = evidence.Distinct().ToList() };
     }
 
@@ -181,12 +187,43 @@ internal static class GoalContextLogic
     private static float Match(HashSet<string> query, HashSet<string> text) =>
         query.Count == 0 ? 0 : (float)query.Count(text.Contains) / query.Count;
 
-    private static string Format(GoalRecord item, long now, string id = null)
+    private static int SafeEnd(string text, int end) =>
+        end > 0 && end < text.Length && char.IsHighSurrogate(text[end - 1]) ? end - 1 : end;
+
+    private static IEnumerable<string> Parts(string id, string text)
     {
+        var size = AgentPromptContextLogic.ResultPayloadBudget / 2;
+        if (text.Length <= size) { yield return text; yield break; }
+        for (var start = 0; start < text.Length;)
+        {
+            var end = SafeEnd(text, start + Math.Min(size, text.Length - start));
+            yield return (start == 0 ? "" : id + "｜续段｜") + text[start..end] + (end < text.Length ? "｜未完" : "");
+            start = end;
+        }
+    }
+
+    internal static string Preview(string text)
+    {
+        var width = TurnBudget / 5;
+        if (text == null || text.Length <= width * 2) return text;
+        return text[..SafeEnd(text, width)] + "…【节选】…" + text[SafeEnd(text, text.Length - width)..];
+    }
+
+    internal static IEnumerable<GoalRecord> RankForNight(List<GoalRecord> items, string dayContext, long now)
+    {
+        var terms = Terms(dayContext);
+        return items.OrderByDescending(IsStanding)
+            .ThenByDescending(item => Match(terms, Terms(item.Content + "\n" + item.AppliesWhen)))
+            .ThenByDescending(item => NearSchedule(item, now)).ThenByDescending(item => item.UpdatedUnixMs);
+    }
+
+    private static string Format(GoalRecord item, long now, string id = null, bool preview = false)
+    {
+        var shorten = preview && (long)item.Content.Length + (item.AppliesWhen?.Length ?? 0) > TurnBudget * 4 / 5;
         var text = new StringBuilder(id ?? item.Id).Append("｜")
             .Append(item.Origin == "self" ? "自己的" : "对方的")
-            .Append(item.Kind == "goal" ? "目标" : "偏好").Append("｜").Append(item.Content);
-        if (!string.IsNullOrWhiteSpace(item.AppliesWhen)) text.Append("｜适用 ").Append(item.AppliesWhen);
+            .Append(item.Kind == "goal" ? "目标" : "偏好").Append("｜").Append(shorten ? Preview(item.Content) : item.Content);
+        if (!string.IsNullOrWhiteSpace(item.AppliesWhen)) text.Append("｜适用 ").Append(shorten ? Preview(item.AppliesWhen) : item.AppliesWhen);
         if (item.UpdatedUnixMs > 0) text.Append("｜记录于 ").Append(Time(item.UpdatedUnixMs));
         if (item.StartsUnixMs > 0) text.Append(item.StartsUnixMs > now ? "｜未开始，起于 " : "｜开始 ").Append(Time(item.StartsUnixMs));
         if (item.ExpiresUnixMs > 0) text.Append("｜截止 ").Append(Time(item.ExpiresUnixMs));

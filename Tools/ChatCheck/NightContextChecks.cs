@@ -103,6 +103,20 @@ internal static partial class Program
             Require(await GoalMemoryLogic.BuildNightContextAsync(turn, "材料", filtered, default) == "" &&
                 !filtered.JsonPrompts[0].Contains("不要用追问") && !filtered.JsonPrompts[0].Contains("候选计划1\"") &&
                 !filtered.JsonPrompts[0].Contains("候选计划2\""), "过期、本轮外和已完成记录不进入选择；允许全部无关");
+
+            for (var index = 0; index < 120; index++) doc.Items.Add(new() {
+                Id = "extra-" + index, Kind = "goal", Horizon = "ongoing", Status = "active", Content = "旅行资料" + index,
+                AppliesWhen = "旅行", SourceMomentId = "night-test" });
+            doc.Items.Add(new() { Id = "late-preference", Kind = "preference", Standing = true, Status = "active", Horizon = "ongoing",
+                Content = "末尾常驻边界" + new string('长', 18000) + "重要例外", AppliesWhen = "表达时", SourceMomentId = "night-test" });
+            doc.Items.Add(new() { Id = "late-plan", Kind = "goal", Status = "active", Horizon = "ongoing",
+                Content = "天文观测", AppliesWhen = "天文观测", SourceMomentId = "night-test" });
+            store.SavePluginDocument("kernel.goals", turn.ConversationId, JsonSerializer.Serialize(doc, new JsonSerializerOptions { IncludeFields = true }));
+            var large = new NightProjectionLlm(new[] { "{\"selected_refs\":[1,2]}" });
+            var chosen = await GoalMemoryLogic.BuildNightContextAsync(turn, "天文观测", large, default);
+            Require(large.JsonPrompts.Single().Length < 13000 && chosen.Contains("末尾常驻边界") && chosen.Contains("重要例外") &&
+                chosen.Contains("天文观测") && chosen.Contains("【节选】") && !chosen.Contains("late-plan") &&
+                GoalMemoryLogic.Read(store, turn.ConversationId).Count == doc.Items.Count, "夜间大目录优先保留适用边界和当天相关计划，不按存入先后截库");
         }
         finally { Delete(path); Delete(path + "-wal"); Delete(path + "-shm"); }
         Console.WriteLine("Night context checks passed.");

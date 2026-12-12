@@ -154,12 +154,57 @@ internal static partial class Program
                     "", false, null, default);
                 Require(refineLlm.Requests.Single().Contains(preference), "专门润色也应遵循已保存的相处偏好");
 
-                var capTurn = Turn("容量检查", "goal-capacity");
-                for (var i = 0; i < GoalMemoryLogic.MaxActive; i++)
-                    GoalMemoryLogic.Apply(capTurn, new() { Create("目标" + i, "self", "goal") });
-                Require(!GoalMemoryLogic.Valid(capTurn, new() { Create("多余目标", "self", "goal") }) &&
-                    GoalMemoryLogic.Read(store, "goal-capacity").Count == GoalMemoryLogic.MaxActive,
-                    "容量满时明确拒绝新项，不静默丢失有效目标");
+                var capTurn = Turn(quote, "goal-capacity");
+                var batch = Enumerable.Range(1, 32).Select(index => Create("约定" + index, kind: index <= 23 ? "preference" : "goal")).ToList();
+                GoalMemoryLogic.Apply(capTurn, batch);
+                var savedIds = GoalMemoryLogic.Read(store, "goal-capacity").Select(item => item.Id).ToHashSet();
+                var addition = new AgentSequenceLlm(Step(Create("第33条新计划", kind: "goal")));
+                await new KernelLogic(store, addition, manager).ChatAsync("goal-capacity", quote);
+                var expanded = GoalMemoryLogic.Read(store, "goal-capacity");
+                Require(addition.Requests.Count == 1 && !addition.Requests[0].Contains("最多32项") &&
+                    expanded.Count == 33 && expanded.All(item => item.Status == "active") &&
+                    savedIds.IsSubsetOf(expanded.Select(item => item.Id)) && expanded.Any(item => item.Content == "第33条新计划"),
+                    "32条旧约定全部保留，新目标通过真实Agent链一次写入");
+
+                var historical = Turn("历史检查", "goal-history");
+                var originals = Enumerable.Range(1, 270).Select(index => Create("历史计划" + index, "self", "goal")).ToList();
+                GoalMemoryLogic.Apply(historical, originals);
+                var archive = GoalMemoryLogic.Read(store, historical.ConversationId);
+                GoalMemoryLogic.Apply(historical, archive.Select(item => new AgentGoalUpdateData {
+                    operation = "cancel", source = "self", id = item.Id }).ToList());
+                GoalMemoryLogic.Apply(historical, originals);
+                var retained = GoalMemoryLogic.Read(store, historical.ConversationId);
+                Require(retained.Count == 540 && retained.All(item => item.Status == "cancelled") &&
+                    retained.Any(item => item.ReplacesId == archive[0].Id), "历史和撤回依据不按条数淘汰，早期重放也不复活目标");
+
+                var longQuote = "请记住" + new string('据', 500);
+                var longTurn = Turn(longQuote, "goal-long");
+                var longGoal = Create("长文开头" + new string('甲', 435) + "🌱" + new string('乙', 7100) + "中段依据" + new string('丙', 6200) + "长文结尾");
+                longGoal.applies_when = "适用开头" + new string('丁', 2800) + "适用结尾";
+                longGoal.evidence_quote = longQuote;
+                GoalMemoryLogic.Apply(longTurn, new() { longGoal });
+                var full = GoalMemoryLogic.Read(store, longTurn.ConversationId).Single();
+                var shortView = GoalMemoryLogic.BuildContext(longTurn);
+                Require(full.Content == longGoal.content && full.AppliesWhen == longGoal.applies_when && full.EvidenceQuote == longQuote &&
+                    shortView.Length < 2400 && shortView.Contains(full.Id) && shortView.Contains("【节选】") && shortView.Contains("适用结尾"),
+                    "长正文、适用条件及证据完全保存；默认视图留下可追查的节选");
+                var pages = new List<string>();
+                var position = "0";
+                do
+                {
+                    var part = ScopedMemoryReadLogic.Read(longTurn, new BrainCapabilityCallData {
+                        capability_id = "memory.recall", arguments = new() { new() { name = "query", value = full.Id },
+                            new() { name = "kind", value = "goals" }, new() { name = "offset", value = position } } });
+                    Require(part.Status == "success" && part.Payload.Contains(full.Id) && pages.Count < 6 &&
+                        AgentPromptContextLogic.ResultPayload("memory.recall", part.Status, part.Payload).Contains(part.Payload.ReplaceLineEndings("\n").Trim()),
+                        "续读提示在模型可见范围内，续段带有原记录编号");
+                    pages.Add(part.Payload);
+                    position = System.Text.RegularExpressions.Regex.Match(part.Payload, @"offset=(\d+)").Groups[1].Value;
+                } while (position.Length > 0);
+                var completeText = string.Concat(pages);
+                Require(pages.Count > 1 && completeText.Contains("中段依据") && completeText.Contains("适用结尾") &&
+                    completeText.Count(letter => letter == '丙') == 6200 && completeText.Count(letter => letter == '丁') == 2800,
+                    "按返回偏移续读可获取超长目标的中间内容和完整条件");
                 var repair = new AgentSequenceLlm(Step(invalid), Step(Create()));
                 await new KernelLogic(store, repair, manager).ChatAsync("goal-repair", quote);
                 Require(repair.Requests.Count == 2 && GoalMemoryLogic.Read(store, "goal-repair").Count == 1,
@@ -169,6 +214,12 @@ internal static partial class Program
                 try { GoalMemoryLogic.Read(store, "broken-goals"); throw new Exception("损坏文档应报错"); }
                 catch (JsonException) { }
                 Require(store.LoadPluginDocument("kernel.goals", "broken-goals") == "{}", "损坏目标文档不能当空表覆盖");
+            }
+            using (var reopened = new SqliteMemoryManager(path))
+            {
+                Require(GoalMemoryLogic.Read(reopened, "goal-capacity").Count == 33 &&
+                    GoalMemoryLogic.Read(reopened, "goal-long").Single().Content.EndsWith("长文结尾") &&
+                    GoalMemoryLogic.Read(reopened, "goal-history").Count == 540, "重开旧格式文档后新目标、长文本和完整历史仍可读");
             }
         }
         finally { Delete(path); Delete(path + "-wal"); Delete(path + "-shm"); }

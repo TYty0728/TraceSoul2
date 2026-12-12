@@ -13,6 +13,7 @@ namespace TraceSoul2.Logic
     public static class AgentPromptContextLogic
     {
         private const string RecollectionHeading = "【我想起】";
+        internal const int ResultPayloadBudget = 12000;
         private static readonly JsonSerializerOptions Json = new()
         {
             IncludeFields = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -133,7 +134,7 @@ namespace TraceSoul2.Logic
             capabilityId == "memory.recall" && status == "success";
 
         public static string ResultPayload(string capabilityId, string status, string payload) =>
-            Limit(ForPrompt(capabilityId, status, payload), 12000);
+            Limit(ForPrompt(capabilityId, status, payload), ResultPayloadBudget);
 
         public static string ForPrompt(BrainCapabilityCallData call, TraceCapabilityResultData result) =>
             ForPrompt(call?.capability_id, result?.Status, result?.Payload);
